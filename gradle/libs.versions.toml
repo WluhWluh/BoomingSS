@@ -52,6 +52,9 @@ jaudiotagger = "2.3.16"
 versioncompare = "1.5.0"
 commons-text = "1.15.0"
 junit = "4.13.2"
+playServicesLiteRt = "17.0.0"
+androidxTestRunner = "1.5.2"
+androidxTestExtJunit = "1.1.5"
 
 [libraries]
 material-components = { module = "com.google.android.material:material", version.ref = "material" }
@@ -147,6 +150,10 @@ versioncompare = { module = "io.github.g00fy2:versioncompare", version.ref = "ve
 commons-text = { module = "org.apache.commons:commons-text", version.ref = "commons-text" }
 junit = { module = "junit:junit", version.ref = "junit" }
 juniversalchardet = { module = "com.github.albfernandez:juniversalchardet", version = "2.5.0" }
+
+play-services-litert = { module = "com.google.android.gms:play-services-litert", version.ref = "playServicesLiteRt" }
+androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidxTestRunner" }
+androidx-test-ext-junit = { module = "androidx.test.ext:junit", version.ref = "androidxTestExtJunit" }
 
 [bundles]
 kotlinx = ["kotlinx-datetime", "kotlinx-coroutines-android", "kotlinx-coroutines-guava"]

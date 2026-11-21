@@ -89,6 +89,7 @@ android {
         versionCode = 1420300
         versionName = currentVersion.name
         check(versionCode == currentVersionCode)
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     flavorDimensions += "version"
@@ -99,6 +100,7 @@ android {
             resValue("bool", "network_features_enabled_by_default", "true")
             resValue("bool", "enable_builtin_updater", "true")
             resValue("bool", "enable_lyrically_provider", "true")
+            resValue("bool", "enable_source_separation", "true")
         }
         create("fdroid") {
             dimension = "version"
@@ -106,6 +108,7 @@ android {
             resValue("bool", "network_features_enabled_by_default", "false")
             resValue("bool", "enable_builtin_updater", "false")
             resValue("bool", "enable_lyrically_provider", "true")
+            resValue("bool", "enable_source_separation", "false")
         }
         create("playstore") {
             dimension = "version"
@@ -113,15 +116,22 @@ android {
             resValue("bool", "network_features_enabled_by_default", "true")
             resValue("bool", "enable_builtin_updater", "false")
             resValue("bool", "enable_lyrically_provider", "false")
+            resValue("bool", "enable_source_separation", "true")
         }
     }
 
     sourceSets {
         named("github") {
             kotlin.directories.add("src/shared/java")
+            kotlin.directories.add("src/litert/java")
+            res.directories.add("src/litert/res")
         }
         named("fdroid") {
             kotlin.directories.add("src/shared/java")
+        }
+        named("playstore") {
+            kotlin.directories.add("src/litert/java")
+            res.directories.add("src/litert/res")
         }
     }
 
@@ -334,7 +344,14 @@ dependencies {
     implementation(libs.commons.text)
     implementation(libs.juniversalchardet)
 
+    "playstoreImplementation"(libs.play.services.litert)
+    "githubImplementation"(libs.play.services.litert)
+
     testImplementation(libs.junit)
+
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
 }
 
 fun getProperties(fileName: String): Properties? {
