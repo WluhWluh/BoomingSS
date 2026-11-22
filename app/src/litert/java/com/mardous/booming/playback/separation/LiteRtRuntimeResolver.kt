@@ -4,6 +4,8 @@ import android.content.Context
 import com.google.ai.edge.litert.Environment
 import com.mardous.booming.core.model.separation.RuntimeBackendId
 import com.mardous.booming.core.model.separation.RuntimeUnavailableReason
+import com.mardous.booming.core.model.separation.SessionCreationException
+import com.mardous.booming.core.model.separation.SessionCreationFailureReason
 import com.mardous.booming.core.model.separation.SourceSeparationCapability
 import com.mardous.booming.core.model.separation.SourceSeparationRuntimeState
 import kotlinx.coroutines.CancellationException
@@ -17,17 +19,33 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 internal class LiteRtRuntimeResolver(
-    context: Context,
+    context: Context? = null,
     private val backends: List<LiteRtEnvironmentBackend>,
     override val capability: SourceSeparationCapability,
+    private val abiChecker: () -> AbiGateResult = SourceSeparationAbiGate::checkCurrentProcess,
+    private val sessionFactory: (
+        backendId: RuntimeBackendId,
+        environment: AutoCloseable,
+        modelFile: File,
+        numThreads: Int,
+        onClosed: () -> Unit,
+    ) -> SourceSeparationInferenceSession = { backendId, environment, modelFile, numThreads, onClosed ->
+        LiteRtCpuInferenceSession.create(
+            backendId = backendId,
+            environment = environment as Environment,
+            modelFile = modelFile,
+            numThreads = numThreads,
+            onClosed = onClosed,
+        )
+    },
 ) : SourceSeparationRuntimeProvider {
 
-    private val appContext = context.applicationContext
+    private val appContext: Context? = context?.applicationContext
 
     private val initMutex = Mutex()
     private val envLock = Any()
 
-    private var cachedEnv: Environment? = null
+    private var cachedEnv: AutoCloseable? = null
     private var cachedBackend: LiteRtEnvironmentBackend? = null
     private var activeSessions = 0
     private var releaseRequested = false
@@ -36,7 +54,7 @@ internal class LiteRtRuntimeResolver(
     override val state: StateFlow<SourceSeparationRuntimeState> = _state.asStateFlow()
 
     override suspend fun probe(): SourceSeparationRuntimeState = initMutex.withLock {
-        val abiGate = SourceSeparationAbiGate.checkCurrentProcess()
+        val abiGate = abiChecker()
         if (!abiGate.allowed) {
             return@withLock updateState(
                 SourceSeparationRuntimeState.Unavailable(RuntimeUnavailableReason.UNSUPPORTED_ABI, abiGate.reason)
@@ -74,8 +92,33 @@ internal class LiteRtRuntimeResolver(
         modelFile: File,
         numThreads: Int?,
     ): Result<SourceSeparationInferenceSession> = withContext(Dispatchers.IO) {
-        val readyBackendId = ensureReady(allowDownload = true).getOrElse {
-            return@withContext Result.failure(it)
+        val abiGate = abiChecker()
+        if (!abiGate.allowed) {
+            val reason = RuntimeUnavailableReason.UNSUPPORTED_ABI
+            updateState(SourceSeparationRuntimeState.Unavailable(reason, abiGate.reason))
+            return@withContext Result.failure(
+                SessionCreationException(
+                    reason = SessionCreationFailureReason.RUNTIME_UNAVAILABLE,
+                    message = abiGate.reason ?: reason.name,
+                )
+            )
+        }
+
+        // Preflight I/O contract before initializing LiteRT Environment or touching native JNI
+        try {
+            LiteRtCpuInferenceSession.validateModelContractOrThrow(modelFile)
+        } catch (preflightError: SessionCreationException) {
+            return@withContext Result.failure(preflightError)
+        }
+
+        val readyBackendId = ensureReady(allowDownload = true).getOrElse { cause ->
+            return@withContext Result.failure(
+                SessionCreationException(
+                    reason = SessionCreationFailureReason.RUNTIME_UNAVAILABLE,
+                    message = cause.message ?: "LiteRT runtime unavailable",
+                    cause = cause,
+                )
+            )
         }
 
         // Retain env under refcount before opening CompiledModel so release() cannot free it mid-flight
@@ -91,28 +134,37 @@ internal class LiteRtRuntimeResolver(
             }
         }
         if (env == null || backend == null) {
-            return@withContext Result.failure(IllegalStateException("LiteRT environment was released concurrently"))
+            return@withContext Result.failure(
+                SessionCreationException(
+                    reason = SessionCreationFailureReason.RUNTIME_UNAVAILABLE,
+                    message = "LiteRT environment was released concurrently",
+                )
+            )
         }
 
-        val processAbi = SourceSeparationAbiGate.checkCurrentProcess().processAbi
         val threads = numThreads ?: backend.recommendedCpuThreads(
-            processAbi = processAbi,
+            processAbi = abiGate.processAbi,
             availableProcessors = Runtime.getRuntime().availableProcessors(),
         )
 
         return@withContext try {
-            val session = LiteRtCpuInferenceSession.create(
-                backendId = backend.id,
-                environment = env,
-                modelFile = modelFile,
-                numThreads = threads,
-                onClosed = ::onSessionClosed,
+            val session = sessionFactory(
+                backend.id,
+                env,
+                modelFile,
+                threads,
+                ::onSessionClosed,
             )
             Result.success(session)
         } catch (t: Throwable) {
             onSessionClosed()
             if (t is CancellationException) throw t
-            Result.failure(t)
+            val wrapped = t as? SessionCreationException ?: SessionCreationException(
+                reason = SessionCreationFailureReason.DELEGATE_INIT_FAILED,
+                message = t.message ?: "Failed to initialize LiteRT session",
+                cause = t,
+            )
+            Result.failure(wrapped)
         }
     }
 
@@ -137,7 +189,7 @@ internal class LiteRtRuntimeResolver(
     }
 
     private suspend fun ensureReadyLocked(allowDownload: Boolean): Result<RuntimeBackendId> {
-        val abiGate = SourceSeparationAbiGate.checkCurrentProcess()
+        val abiGate = abiChecker()
         if (!abiGate.allowed) {
             val reason = RuntimeUnavailableReason.UNSUPPORTED_ABI
             updateState(SourceSeparationRuntimeState.Unavailable(reason, abiGate.reason))

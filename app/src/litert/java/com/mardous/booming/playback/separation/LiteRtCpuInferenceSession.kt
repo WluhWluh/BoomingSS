@@ -6,6 +6,10 @@ import com.google.ai.edge.litert.Environment
 import com.google.ai.edge.litert.TensorBuffer
 import com.mardous.booming.core.model.separation.CausalBand5ModelContract
 import com.mardous.booming.core.model.separation.RuntimeBackendId
+import com.mardous.booming.core.model.separation.SessionCreationException
+import com.mardous.booming.core.model.separation.SessionCreationFailureReason
+import com.mardous.booming.data.local.TfliteFlatBufferContractInspector
+import com.mardous.booming.data.local.TfliteModelCheckResult
 import java.io.File
 
 internal class LiteRtCpuInferenceSession private constructor(
@@ -74,6 +78,24 @@ internal class LiteRtCpuInferenceSession private constructor(
     }
 
     companion object {
+        internal fun validateModelContractOrThrow(modelFile: File) {
+            when (val check = TfliteFlatBufferContractInspector.inspect(modelFile)) {
+                is TfliteModelCheckResult.Compatible -> Unit
+                is TfliteModelCheckResult.MissingFile -> throw SessionCreationException(
+                    reason = SessionCreationFailureReason.MODEL_FILE_MISSING,
+                    message = "Model file does not exist: ${modelFile.path}",
+                )
+                is TfliteModelCheckResult.InvalidFormat -> throw SessionCreationException(
+                    reason = SessionCreationFailureReason.INVALID_TFLITE_FORMAT,
+                    message = check.diagnostic,
+                )
+                is TfliteModelCheckResult.ContractMismatch -> throw SessionCreationException(
+                    reason = SessionCreationFailureReason.MODEL_CONTRACT_MISMATCH,
+                    message = check.diagnostic,
+                )
+            }
+        }
+
         fun create(
             backendId: RuntimeBackendId,
             environment: Environment,
@@ -81,27 +103,35 @@ internal class LiteRtCpuInferenceSession private constructor(
             numThreads: Int,
             onClosed: () -> Unit,
         ): LiteRtCpuInferenceSession {
+            validateModelContractOrThrow(modelFile)
+
             val safeThreads = numThreads.coerceAtLeast(1)
             val options = CompiledModel.Options(Accelerator.CPU).apply {
                 cpuOptions = CompiledModel.CpuOptions(numThreads = safeThreads)
             }
-            // Explicit optionalEnv is required; omitting it falls back to dlopen("libLiteRt.so") and crashes
-            val model = CompiledModel.create(modelFile.absolutePath, options, environment)
+
+            var model: CompiledModel? = null
             val inputs = mutableListOf<TensorBuffer>()
             val outputs = mutableListOf<TensorBuffer>()
             try {
-                inputs.addAll(model.createInputBuffers())
-                outputs.addAll(model.createOutputBuffers())
-                require(inputs.size == CausalBand5ModelContract.INPUT_COUNT) {
-                    "Expected ${CausalBand5ModelContract.INPUT_COUNT} inputs, got ${inputs.size}"
-                }
-                require(outputs.size == CausalBand5ModelContract.OUTPUT_COUNT) {
-                    "Expected ${CausalBand5ModelContract.OUTPUT_COUNT} outputs, got ${outputs.size}"
+                // Explicit optionalEnv is required; omitting it falls back to dlopen("libLiteRt.so") and crashes
+                val compiled = CompiledModel.create(modelFile.absolutePath, options, environment)
+                model = compiled
+                inputs.addAll(compiled.createInputBuffers())
+                outputs.addAll(compiled.createOutputBuffers())
+                if (inputs.size != CausalBand5ModelContract.INPUT_COUNT ||
+                    outputs.size != CausalBand5ModelContract.OUTPUT_COUNT
+                ) {
+                    throw SessionCreationException(
+                        reason = SessionCreationFailureReason.MODEL_CONTRACT_MISMATCH,
+                        message = "Expected ${CausalBand5ModelContract.INPUT_COUNT} inputs and " +
+                            "${CausalBand5ModelContract.OUTPUT_COUNT} outputs, got ${inputs.size} and ${outputs.size}",
+                    )
                 }
                 return LiteRtCpuInferenceSession(
                     backendId = backendId,
                     actualCpuThreads = safeThreads,
-                    compiledModel = model,
+                    compiledModel = compiled,
                     inputBuffers = inputs,
                     outputBuffers = outputs,
                     onClosed = onClosed,
@@ -109,8 +139,13 @@ internal class LiteRtCpuInferenceSession private constructor(
             } catch (t: Throwable) {
                 inputs.forEach { runCatching { it.close() } }
                 outputs.forEach { runCatching { it.close() } }
-                runCatching { model.close() }
-                throw t
+                runCatching { model?.close() }
+                if (t is SessionCreationException) throw t
+                throw SessionCreationException(
+                    reason = SessionCreationFailureReason.DELEGATE_INIT_FAILED,
+                    message = t.message ?: "Failed to initialize LiteRT CPU session",
+                    cause = t,
+                )
             }
         }
     }

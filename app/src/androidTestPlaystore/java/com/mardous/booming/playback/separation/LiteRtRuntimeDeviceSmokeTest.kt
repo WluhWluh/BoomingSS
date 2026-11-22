@@ -1,14 +1,22 @@
 package com.mardous.booming.playback.separation
 
+import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.mardous.booming.core.model.separation.CausalBand5ModelContract
+import com.mardous.booming.core.model.separation.HashMatchStatus
+import com.mardous.booming.core.model.separation.LocalModelState
+import com.mardous.booming.core.model.separation.ModelTransferState
 import com.mardous.booming.core.model.separation.RuntimeBackendId
+import com.mardous.booming.core.model.separation.SessionCreationException
+import com.mardous.booming.core.model.separation.SessionCreationFailureReason
 import com.mardous.booming.core.model.separation.SourceSeparationRuntimeState
+import com.mardous.booming.data.repository.SourceSeparationModelRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -20,10 +28,30 @@ import java.io.File
 class LiteRtRuntimeDeviceSmokeTest {
 
     @Test
-    fun probeEnsureReadyAndSingleBlockInference() = runBlocking {
-        val provider = GlobalContext.get().getOrNull<SourceSeparationRuntimeProvider>()
+    fun probeDownloadImportSelfHealAndDualModelInference() = runBlocking {
+        val koin = GlobalContext.get()
+        val provider = koin.getOrNull<SourceSeparationRuntimeProvider>()
+        val repository = koin.getOrNull<SourceSeparationModelRepository>()
         assertNotNull("Playstore flavor must register SourceSeparationRuntimeProvider", provider)
+        assertNotNull("Playstore flavor must register SourceSeparationModelRepository", repository)
         provider!!
+        repository!!
+
+        val targetContext = InstrumentationRegistry.getInstrumentation().targetContext
+        val stagedFp16 = File(targetContext.cacheDir, CausalBand5ModelContract.OFFICIAL_MODEL_SPEC.assetFileName)
+        val stagedFp32 = File(targetContext.cacheDir, FP32_FILE_NAME)
+        assertTrue(
+            "Stage ${stagedFp16.name} into ${targetContext.cacheDir.absolutePath} first",
+            stagedFp16.isFile && stagedFp16.length() == CausalBand5ModelContract.OFFICIAL_MODEL_SPEC.expectedByteSize,
+        )
+        assertTrue(
+            "Stage ${stagedFp32.name} into ${targetContext.cacheDir.absolutePath} first",
+            stagedFp32.isFile && stagedFp32.length() == FP32_BYTE_SIZE,
+        )
+
+        repository.deleteLocalModel()
+        val initialModelState = withContext(Dispatchers.Main) { repository.inspectLocalModel() }
+        assertEquals(LocalModelState.Missing, initialModelState)
 
         val probedState = withContext(Dispatchers.Main) { provider.probe() }
         assertTrue(
@@ -35,19 +63,59 @@ class LiteRtRuntimeDeviceSmokeTest {
         val readyResult = provider.ensureReady(allowDownload = true)
         assertTrue("ensureReady failed: ${readyResult.exceptionOrNull()}", readyResult.isSuccess)
         assertEquals(RuntimeBackendId.PLAY_SERVICES_CPU, readyResult.getOrThrow())
-        assertEquals(SourceSeparationRuntimeState.Ready(RuntimeBackendId.PLAY_SERVICES_CPU), provider.state.value)
 
-        val targetContext = InstrumentationRegistry.getInstrumentation().targetContext
-        val modelFile = File(targetContext.cacheDir, CausalBand5ModelContract.OFFICIAL_MODEL_SPEC.assetFileName)
-        assertTrue(
-            "Stage ${modelFile.name} into ${targetContext.cacheDir.absolutePath} before running smoke test",
-            modelFile.isFile && modelFile.length() == CausalBand5ModelContract.OFFICIAL_MODEL_SPEC.expectedByteSize,
-        )
+        val officialDownload = repository.downloadOfficialModel()
+        assertTrue("Official download failed: ${officialDownload.exceptionOrNull()}", officialDownload.isSuccess)
+        val downloadedState = officialDownload.getOrThrow()
+        assertEquals(HashMatchStatus.MATCHES_PINNED, downloadedState.hashMatchStatus)
+        assertEquals(CausalBand5ModelContract.OFFICIAL_MODEL_SPEC.expectedByteSize, downloadedState.byteSize)
+        assertEquals(targetContext.noBackupFilesDir, downloadedState.file.parentFile?.parentFile)
+        assertEquals(ModelTransferState.Idle, repository.transferState.value)
 
+        val fp32Import = repository.importLocalModel(Uri.fromFile(stagedFp32))
+        assertTrue("FP32 SAF import failed: ${fp32Import.exceptionOrNull()}", fp32Import.isSuccess)
+        val fp32State = fp32Import.getOrThrow()
+        assertEquals(HashMatchStatus.MISMATCH_WITH_PINNED, fp32State.hashMatchStatus)
+        assertEquals(FP32_BYTE_SIZE, fp32State.byteSize)
+        assertEquals(FP32_SHA256, fp32State.sha256)
+        assertTrue(fp32State.isAvailableForSession)
+        exerciseSingleBlockSession(provider, fp32State.file)
+
+        val truncatedFile = File(targetContext.cacheDir, "truncated_bad_model.tflite")
+        try {
+            truncatedFile.writeBytes(stagedFp16.readBytes().copyOf(128))
+            val corruptedImport = repository.importLocalModel(Uri.fromFile(truncatedFile))
+            assertTrue("Corrupted import should pass size guard", corruptedImport.isSuccess)
+
+            val failedSession = provider.createSession(corruptedImport.getOrThrow().file)
+            assertTrue("Expected preflight failure on truncated model", failedSession.isFailure)
+            val failure = failedSession.exceptionOrNull() as? SessionCreationException
+            assertEquals(SessionCreationFailureReason.INVALID_TFLITE_FORMAT, failure?.reason)
+
+            val recoveredImport = repository.importLocalModel(Uri.fromFile(stagedFp16))
+            assertTrue("Recovery FP16 import failed", recoveredImport.isSuccess)
+            val recoveredState = recoveredImport.getOrThrow()
+            assertEquals(HashMatchStatus.MATCHES_PINNED, recoveredState.hashMatchStatus)
+            exerciseSingleBlockSession(provider, recoveredState.file)
+        } finally {
+            truncatedFile.delete()
+            provider.release()
+        }
+
+        assertEquals(SourceSeparationRuntimeState.Idle, provider.state.value)
+
+        repository.deleteLocalModel()
+        assertEquals(LocalModelState.Missing, repository.inspectLocalModel())
+        assertFalse(downloadedState.file.exists())
+    }
+
+    private suspend fun exerciseSingleBlockSession(
+        provider: SourceSeparationRuntimeProvider,
+        modelFile: File,
+    ) {
         val abiResult = SourceSeparationAbiGate.checkCurrentProcess()
         assertTrue("Expected supported device ABI, got $abiResult", abiResult.allowed)
 
-        // Verify real model compile + 1-block inference + ABI-specific thread locking
         val session = provider.createSession(modelFile, numThreads = null).getOrThrow()
         try {
             assertEquals(RuntimeBackendId.PLAY_SERVICES_CPU, session.backendId)
@@ -65,9 +133,12 @@ class LiteRtRuntimeDeviceSmokeTest {
             session.resetCaches()
         } finally {
             session.close()
-            provider.release()
         }
+    }
 
-        assertEquals(SourceSeparationRuntimeState.Idle, provider.state.value)
+    companion object {
+        private const val FP32_FILE_NAME = "band5_repvgg_200k_ema_v7_fp32.tflite"
+        private const val FP32_BYTE_SIZE = 5_095_040L
+        private const val FP32_SHA256 = "d2c72bb0643b7b05407b39f7cc806a0d7842d1ad823ded2717faed754a95a39d"
     }
 }

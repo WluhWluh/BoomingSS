@@ -29,8 +29,8 @@ internal class PlayServicesLiteRtBackend : LiteRtEnvironmentBackend {
         return (availableProcessors.coerceAtLeast(1) - 1).coerceIn(1, 4)
     }
 
-    override suspend fun probe(context: Context): SourceSeparationRuntimeState = withContext(Dispatchers.IO) {
-        val appContext = context.applicationContext
+    override suspend fun probe(context: Context?): SourceSeparationRuntimeState = withContext(Dispatchers.IO) {
+        val appContext = requireNotNull(context) { "Android Context is required" }.applicationContext
         val unavailable = checkGmsPrerequisites(appContext)
         if (unavailable != null) return@withContext unavailable
 
@@ -59,10 +59,10 @@ internal class PlayServicesLiteRtBackend : LiteRtEnvironmentBackend {
     }
 
     override suspend fun createEnvironment(
-        context: Context,
+        context: Context?,
         allowDownload: Boolean,
-    ): Result<Environment> = withContext(Dispatchers.IO) {
-        val appContext = context.applicationContext
+    ): Result<AutoCloseable> = withContext(Dispatchers.IO) {
+        val appContext = requireNotNull(context) { "Android Context is required" }.applicationContext
         val precheck = probe(appContext)
         if (precheck is SourceSeparationRuntimeState.Unavailable &&
             !(allowDownload && precheck.reason == RuntimeUnavailableReason.PLAY_MODULE_NOT_INSTALLED)

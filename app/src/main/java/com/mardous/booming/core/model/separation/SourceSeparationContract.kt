@@ -1,5 +1,6 @@
 package com.mardous.booming.core.model.separation
 
+/** Describes the separation runtime capabilities provided by this build variant. */
 data class SourceSeparationCapability(
     val isVariantSupported: Boolean,
     val supportsDownloadableRuntime: Boolean,
@@ -17,7 +18,10 @@ data class PinnedReleaseModelSpec(
 )
 
 object CausalBand5ModelContract {
-    const val CONTRACT_ID = "causal-bs-tfc-tdf-v7"
+    /** Human-readable key used for runtime capability matching. */
+    const val CONTRACT_KEY = "causal-bs-tfc-tdf-v7"
+    /** Canonical identifier from the authoritative contract JSON. */
+    const val CONTRACT_ID = "0354b8cf4284a71f3b61c69bb74bec8cb4c60331a9025c6bfd34301f12fd3d2c"
     const val MODEL_ID = "band5_repvgg_200k_ema_v7_fp16"
 
     const val SAMPLE_RATE_HZ = 44_100
