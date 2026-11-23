@@ -79,7 +79,7 @@ class LiteRtRuntimeDeviceSmokeTest {
         assertEquals(FP32_BYTE_SIZE, fp32State.byteSize)
         assertEquals(FP32_SHA256, fp32State.sha256)
         assertTrue(fp32State.isAvailableForSession)
-        exerciseSingleBlockSession(provider, fp32State.file)
+        exerciseMultiSlotSession(provider, fp32State.file)
 
         val truncatedFile = File(targetContext.cacheDir, "truncated_bad_model.tflite")
         try {
@@ -96,7 +96,7 @@ class LiteRtRuntimeDeviceSmokeTest {
             assertTrue("Recovery FP16 import failed", recoveredImport.isSuccess)
             val recoveredState = recoveredImport.getOrThrow()
             assertEquals(HashMatchStatus.MATCHES_PINNED, recoveredState.hashMatchStatus)
-            exerciseSingleBlockSession(provider, recoveredState.file)
+            exerciseMultiSlotSession(provider, recoveredState.file)
         } finally {
             truncatedFile.delete()
             provider.release()
@@ -109,7 +109,7 @@ class LiteRtRuntimeDeviceSmokeTest {
         assertFalse(downloadedState.file.exists())
     }
 
-    private suspend fun exerciseSingleBlockSession(
+    private suspend fun exerciseMultiSlotSession(
         provider: SourceSeparationRuntimeProvider,
         modelFile: File,
     ) {
@@ -125,12 +125,36 @@ class LiteRtRuntimeDeviceSmokeTest {
                 assertTrue("Expected 1..4 threads, got ${session.actualCpuThreads}", session.actualCpuThreads in 1..4)
             }
 
-            val packedInput = FloatArray(1 * 8 * 1_024 * 4)
-            val envInput = FloatArray(1 * 8 * 128 * 4)
-            val vocalOutput = FloatArray(1 * 8 * 1_024 * 4)
+            val packedInput = FloatArray(LiteRtCpuInferenceSession.PACKED_FLOAT_COUNT)
+            val envInput = FloatArray(LiteRtCpuInferenceSession.ENV_FLOAT_COUNT)
+            val vocalOutput = FloatArray(LiteRtCpuInferenceSession.VOCAL_FLOAT_COUNT)
+
+            // 1P stereo baseline
             session.runPair(0, packedInput, envInput, vocalOutput)
-            assertTrue("Non-finite sample in vocalOutput", vocalOutput.all { it.isFinite() })
+            assertTrue("Non-finite sample in 1P vocalOutput", vocalOutput.all { it.isFinite() })
+
+            // Expand 1P -> 3P (5.1) -> resetPairCache(1) -> 6P (7.1.4) -> shrink back to 1P without model rebuild
+            session.configurePairCount(3)
+            for (p in 0 until 3) {
+                packedInput[0] = (p + 1) * 0.05f
+                session.runPair(p, packedInput, envInput, vocalOutput)
+                assertTrue("Non-finite sample in 3P slot $p", vocalOutput.all { it.isFinite() })
+            }
+            session.resetPairCache(1)
+            session.runPair(1, packedInput, envInput, vocalOutput)
+            assertTrue("Non-finite sample after resetPairCache(1)", vocalOutput.all { it.isFinite() })
+
+            session.configurePairCount(6)
+            for (p in 0 until 6) {
+                packedInput[0] = (p + 1) * 0.02f
+                session.runPair(p, packedInput, envInput, vocalOutput)
+                assertTrue("Non-finite sample in 6P slot $p", vocalOutput.all { it.isFinite() })
+            }
+
+            session.configurePairCount(1)
             session.resetCaches()
+            session.runPair(0, packedInput, envInput, vocalOutput)
+            assertTrue("Non-finite sample after shrink to 1P", vocalOutput.all { it.isFinite() })
         } finally {
             session.close()
         }

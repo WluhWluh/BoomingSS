@@ -173,6 +173,10 @@ class LiteRtRuntimeResolverTest {
             vocalOutput: FloatArray,
         ) = Unit
 
+        override fun configurePairCount(pairCount: Int) = Unit
+
+        override fun resetPairCache(pairIndex: Int) = Unit
+
         override fun resetCaches() = Unit
 
         override fun close() {
