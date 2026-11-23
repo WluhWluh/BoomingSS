@@ -10,6 +10,12 @@ interface SourceSeparationInferenceSession : AutoCloseable {
     val backendId: RuntimeBackendId
     val actualCpuThreads: Int
 
+    /**
+     * Adjusts the active inference slot pool (`1..24`) without recreating the underlying compiled model.
+     * Existing slot caches are cleared when the active slot count changes.
+     */
+    fun configurePairCount(pairCount: Int)
+
     /** Must be called sequentially on the same worker thread that created this session */
     fun runPair(
         pairIndex: Int,
@@ -17,6 +23,9 @@ interface SourceSeparationInferenceSession : AutoCloseable {
         envInput: FloatArray,
         vocalOutput: FloatArray,
     )
+
+    /** Clears the causal cache of a single slot (used for per-slot NaN self-healing). */
+    fun resetPairCache(pairIndex: Int)
 
     fun resetCaches()
 
