@@ -26,7 +26,7 @@ class CausalStreamingSeparationEngineTest {
 
     /**
      * Deterministic in-memory fake [SourceSeparationInferenceSession] exercising multi-slot
-     * isolation, frequency-selective Plan B separation, per-slot NaN injection, and mid-block
+     * isolation, frequency-selective resampled residual separation, per-slot NaN injection, and mid-block
      * cancellation hooks without native LiteRT dependencies.
      */
     private class FakeInferenceSession(
@@ -250,7 +250,7 @@ class CausalStreamingSeparationEngineTest {
     }
 
     @Test
-    fun `Plan B multi-sample-rate preserves 96 kHz ultrasonics phase alignment and exact frame count`() {
+    fun `resampled residual path preserves 96 kHz ultrasonics phase alignment and exact frame count`() {
         val session = FakeInferenceSession(mode = FakeMode.LOW_BAND_VOCAL)
         val engine = CausalStreamingSeparationEngine(session)
 
@@ -311,9 +311,9 @@ class CausalStreamingSeparationEngineTest {
             maxLfeVocal = maxOf(maxLfeVocal, abs(vocal[base + 3]))
             maxLfeAccompErr = maxOf(maxLfeAccompErr, abs(accomp[base + 3] - input[base + 3]))
         }
-        assertTrue("Plan B identity err=$maxIdentityErr", maxIdentityErr < 1e-5f)
-        assertEquals("LFE vocal must be 0 in Plan B", 0.0f, maxLfeVocal, 0.0f)
-        assertEquals("LFE accomp must be bit-exact in Plan B", 0.0f, maxLfeAccompErr, 0.0f)
+        assertTrue("Resampled residual identity err=$maxIdentityErr", maxIdentityErr < 1e-5f)
+        assertEquals("LFE vocal must be 0 in resampled residual path", 0.0f, maxLfeVocal, 0.0f)
+        assertEquals("LFE accomp must be bit-exact in resampled residual path", 0.0f, maxLfeAccompErr, 0.0f)
 
         // Check interior [4096 .. n - 4096) for phase-aligned 1 kHz extraction and 24 kHz ultrasonic retention.
         val start = 4_096
@@ -476,7 +476,7 @@ class CausalStreamingSeparationEngineTest {
             leakReductionDb > 20.0,
         )
 
-        // 2. Plan B (48 kHz) primeHistory preserves exact 0-offset alignment and frame conservation.
+        // 2. Resampled residual path (48 kHz) primeHistory preserves exact 0-offset alignment and frame conservation.
         session.onBeforeRunPair = null
         assertTrue(
             engine.reconfigure(SeparationAudioFormat(48_000, 2, PcmEncoding.PCM_FLOAT))

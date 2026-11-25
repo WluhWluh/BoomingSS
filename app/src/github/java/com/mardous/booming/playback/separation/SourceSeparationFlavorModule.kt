@@ -21,7 +21,7 @@ val sourceSeparationFlavorModule = module {
     single {
         LiteRtRuntimeResolver(
             context = androidContext(),
-            // Phase 2 appends DownloadedTrimmedLiteRtBackend as fallback/offline runtime
+            // Future extension: append DownloadedTrimmedLiteRtBackend as fallback/offline runtime
             backends = listOf(PlayServicesLiteRtBackend()),
             capability = SourceSeparationCapability(
                 isVariantSupported = true,
@@ -29,4 +29,11 @@ val sourceSeparationFlavorModule = module {
             ),
         )
     } bind SourceSeparationRuntimeProvider::class
+
+    single {
+        PlaybackSeparationCoordinator(
+            runtimeProvider = get(),
+            modelRepository = get(),
+        )
+    } bind SourceSeparationPlaybackHooks::class
 }

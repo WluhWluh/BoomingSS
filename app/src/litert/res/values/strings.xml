@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="separation_event_unsupported_format">Source separation is unavailable for this track\'s audio format</string>
+    <string name="separation_event_unsupported_passthrough">Source separation is unavailable for passthrough-only audio</string>
+    <string name="separation_event_unsupported_ambisonics">Source separation is unavailable for spatial Ambisonics audio</string>
+    <string name="separation_event_overload_disabled">Source separation turned off: device CPU could not keep up in real time</string>
+    <string name="separation_event_model_missing">Source separation model file not found</string>
+    <string name="separation_event_model_invalid">Source separation model file is invalid or incompatible</string>
+    <string name="separation_event_runtime_unavailable">Source separation runtime is unavailable on this device</string>
+    <string name="separation_event_init_failed">Failed to initialize source separation engine</string>
+    <string name="separation_event_runtime_fault">Source separation stopped due to a processing error</string>
+    <string name="separation_event_bit_perfect_conflict">Source separation turned off while Bit-Perfect output is active</string>
+</resources>

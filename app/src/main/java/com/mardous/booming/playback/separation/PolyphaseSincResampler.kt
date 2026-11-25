@@ -96,7 +96,7 @@ internal class PolyphaseKernelTable private constructor(
  *  - **Exact continuous-time `t = 0` alignment**: odd symmetric taps (`2 * halfTaps + 1`) centered
  *    at `center = floor(srcPos + 0.5)` with `mu in [-0.5, +0.5)` and `halfTaps` leading zeros mean
  *    output frame `m` samples exact continuous time `t = m / outSampleRateHz` (`< 0.001` sample
- *    phase error). In Plan B (`src -> 44.1k -> vocal-only -> src`), `vocal_src[k]` aligns 1:1 with
+ *    phase error). In the vocal-only residual path (`src -> 44.1k -> vocal-only -> src`), `vocal_src[k]` aligns 1:1 with
  *    `dry_src[k]` at index `k` with zero fractional delay bias.
  *  - **Zero long-term phase drift**: advances `srcPos` using `gcd`-reduced exact rational integer
  *    arithmetic (`inStep / outStep`) instead of accumulating floating-point steps.

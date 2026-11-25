@@ -3,7 +3,7 @@ package com.mardous.booming.core.model.separation
 enum class RuntimeBackendId {
     NONE,
     PLAY_SERVICES_CPU,
-    DOWNLOADED_TRIMMED_CPU, // Reserved for Phase 2 downloadable runtime on github flavor
+    DOWNLOADED_TRIMMED_CPU, // Reserved for an optional downloadable trimmed runtime on the github flavor
 }
 
 enum class RuntimeUnavailableReason {

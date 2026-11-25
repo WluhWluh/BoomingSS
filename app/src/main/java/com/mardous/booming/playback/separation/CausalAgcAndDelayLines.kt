@@ -324,7 +324,7 @@ class StereoDelayLine(
  * Sample-accurate FIFO ring buffer delaying a single mono channel by [delaySamples] samples.
  *
  * Used for `0 / 1 / 2` low-frequency bypass channels (`LFE`, `LFE2`) in `1..24ch` layouts so bass
- * stays phase-locked with separated main channels, and for source-rate dry alignment in Step 3.5.
+ * stays phase-locked with separated main channels, and for source-rate dry alignment in [CausalStreamingSeparationEngine].
  */
 class MonoDelayLine(
     val delaySamples: Int = CausalBand5ModelContract.WOLA_DELAY_SAMPLES,

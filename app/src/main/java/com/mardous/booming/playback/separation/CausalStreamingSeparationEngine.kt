@@ -20,7 +20,7 @@ fun interface StemOutputConsumer {
     )
 }
 
-/** Optional per-block real-time budget telemetry observer for overload detection in Stage 4. */
+/** Optional per-block real-time budget telemetry observer for playback overload detection. */
 fun interface BlockMetricsListener {
     fun onBlockProcessed(metrics: BlockProcessMetrics)
 }
@@ -195,7 +195,7 @@ internal class PairDspSlot {
 
 /**
  * Primitive circular FIFO queue of interleaved multi-channel float frames (zero boxing, zero
- * steady-state allocation), used by Plan B to retain exact source-rate dry frames (`dry_src[k]`)
+ * steady-state allocation), used by the vocal-only resampled residual path to retain exact source-rate dry frames (`dry_src[k]`)
  * until aligned `vocal_src[k]` emerges from the upsampler.
  */
 internal class InterleavedFrameQueue(
@@ -249,7 +249,7 @@ internal class InterleavedFrameQueue(
      * [vocalSrcCompact] (`sepPhysChannels.size` compact channels) into full-width physical-order
      * [outVocal] and [outAccomp].
      */
-    fun popAndRecombinePlanB(
+    fun popAndRecombineResidual(
         frameCount: Int,
         vocalSrcCompact: FloatArray,
         sepPhysChannels: IntArray,
@@ -402,7 +402,7 @@ internal class InterleavedFrameQueue(
  *  - All mutating methods ([reconfigure], [reset], [primeHistory], [process], [drainEos], [close])
  *    must be confined to a single dedicated worker thread.
  *  - [cancelPending] and [currentGeneration] are lock-free and safe to call from any thread
- *    (typically Stage 4's audio thread on seek / track switch / disable) to abort remaining slots
+ *    (typically the playback audio thread on seek / track switch / disable) to abort remaining slots
  *    of a multi-pair block in flight.
  */
 class CausalStreamingSeparationEngine(
@@ -436,7 +436,7 @@ class CausalStreamingSeparationEngine(
     // 44.1 kHz direct-path LFE/LFE2 delay lines (0 / 1 / 2 entries).
     private var bypassDelayLines: Array<MonoDelayLine> = emptyArray()
 
-    // Plan B (non-44.1 kHz) resamplers & source-rate dry FIFO.
+    // Non-44.1 kHz vocal-only resamplers & source-rate dry FIFO.
     private var downResampler: PolyphaseSincResampler? = null
     private var upResampler: PolyphaseSincResampler? = null
     private var drySrcQueue: InterleavedFrameQueue? = null
@@ -540,7 +540,7 @@ class CausalStreamingSeparationEngine(
         pairCompactOffset = newPairCompact
 
         if (direct44k) {
-            // Release Plan B resources when running on the native 44.1 kHz fast path.
+            // Release resampling resources when running on the native 44.1 kHz fast path.
             downResampler = null
             upResampler = null
             drySrcQueue = null
@@ -594,7 +594,7 @@ class CausalStreamingSeparationEngine(
             val initialDryFrames = maxOf(
                 BLOCK_SAMPLES,
                 ((BLOCK_SAMPLES.toLong() * format.sampleRateHz) / MODEL_SAMPLE_RATE_HZ).toInt() +
-                    down.halfTaps + PLAN_B_CHUNK_FRAMES + 512,
+                    down.halfTaps + RESAMPLED_CHUNK_FRAMES + 512,
             )
             val prevQueue = drySrcQueue
             drySrcQueue = if (prevQueue != null && prevQueue.channelCount == ch) {
@@ -604,7 +604,7 @@ class CausalStreamingSeparationEngine(
             }
 
             val maxDownOutFrames = maxOf(
-                down.maxOutputFrames(PLAN_B_CHUNK_FRAMES),
+                down.maxOutputFrames(RESAMPLED_CHUNK_FRAMES),
                 down.maxDrainOutputFrames(),
             )
             val maxUpOutFrames = maxOf(
@@ -613,7 +613,7 @@ class CausalStreamingSeparationEngine(
             )
 
             accum44k = ensureArraySize(accum44k, BLOCK_SAMPLES * sepCh)
-            downInScratch = ensureArraySize(downInScratch, PLAN_B_CHUNK_FRAMES * sepCh)
+            downInScratch = ensureArraySize(downInScratch, RESAMPLED_CHUNK_FRAMES * sepCh)
             downOutScratch = ensureArraySize(downOutScratch, maxDownOutFrames * sepCh)
             vocal44kScratch = ensureArraySize(vocal44kScratch, BLOCK_SAMPLES * sepCh)
             vocalSrcScratch = ensureArraySize(vocalSrcScratch, maxUpOutFrames * sepCh)
@@ -711,7 +711,7 @@ class CausalStreamingSeparationEngine(
             val sepCh = sepPhysChannels.size
             var consumed = 0
             while (consumed < frameCount) {
-                val chunk = minOf(PLAN_B_CHUNK_FRAMES, frameCount - consumed)
+                val chunk = minOf(RESAMPLED_CHUNK_FRAMES, frameCount - consumed)
                 packSanitizedSeparatedChannels(
                     src = historyInterleaved,
                     srcOffsetFrames = inputOffsetFrames + consumed,
@@ -775,7 +775,7 @@ class CausalStreamingSeparationEngine(
                 onOutput = onOutput,
             )
         } else {
-            processPlanB(
+            processResampled(
                 plan = plan,
                 interleavedInput = interleavedInput,
                 frameCount = frameCount,
@@ -841,7 +841,7 @@ class CausalStreamingSeparationEngine(
             // Step 1: Flush remaining causal window of downResampler -> exact M = ceil(N * 44100 / srcRate).
             val drained44k = down.drain(downOutScratch)
             if (drained44k > 0) {
-                val ok = feedCompact44kPlanB(
+                val ok = feedResampledCompact44k(
                     plan = plan,
                     compact44k = downOutScratch,
                     frameCount = drained44k,
@@ -861,7 +861,7 @@ class CausalStreamingSeparationEngine(
                 }
                 accum44k.fill(0.0f, accum44kFrames * sepCh, BLOCK_SAMPLES * sepCh)
                 val maxEmit44k = (totalReal44kFrames - totalEmitted44kFrames).toInt()
-                val ok = runFullBlockPlanB(
+                val ok = runResampledFullBlock(
                     plan = plan,
                     expectedGeneration = expectedGeneration,
                     playbackSpeed = playbackSpeed,
@@ -883,7 +883,7 @@ class CausalStreamingSeparationEngine(
             val remainingSrc = (totalInputFrames - totalOutputFrames).toInt()
             val emitSrc = minOf(drainedSrc, remainingSrc)
             if (emitSrc > 0) {
-                queue.popAndRecombinePlanB(
+                queue.popAndRecombineResidual(
                     frameCount = emitSrc,
                     vocalSrcCompact = vocalSrcScratch,
                     sepPhysChannels = sepPhysChannels,
@@ -1119,7 +1119,7 @@ class CausalStreamingSeparationEngine(
         }
     }
 
-    private fun processPlanB(
+    private fun processResampled(
         plan: ChannelPairPlan,
         interleavedInput: FloatArray,
         frameCount: Int,
@@ -1138,10 +1138,10 @@ class CausalStreamingSeparationEngine(
                 dirtyAfterCancel = true
                 return false
             }
-            val chunk = minOf(PLAN_B_CHUNK_FRAMES, frameCount - consumed)
+            val chunk = minOf(RESAMPLED_CHUNK_FRAMES, frameCount - consumed)
             val chunkOffset = inputOffsetFrames + consumed
 
-            // Retain full sanitized source-rate frames (including LFE/LFE2) for Plan B subtraction.
+            // Retain full sanitized source-rate frames (including LFE/LFE2) for source-rate residual subtraction.
             queue.pushSanitized(interleavedInput, chunkOffset, chunk)
             totalInputFrames += chunk
 
@@ -1155,7 +1155,7 @@ class CausalStreamingSeparationEngine(
             )
             val downFrames = down.process(downInScratch, chunk, downOutScratch)
             if (downFrames > 0) {
-                val ok = feedCompact44kPlanB(
+                val ok = feedResampledCompact44k(
                     plan = plan,
                     compact44k = downOutScratch,
                     frameCount = downFrames,
@@ -1171,7 +1171,7 @@ class CausalStreamingSeparationEngine(
         return true
     }
 
-    private fun feedCompact44kPlanB(
+    private fun feedResampledCompact44k(
         plan: ChannelPairPlan,
         compact44k: FloatArray,
         frameCount: Int,
@@ -1200,7 +1200,7 @@ class CausalStreamingSeparationEngine(
             totalReal44kFrames += take
 
             if (accum44kFrames == BLOCK_SAMPLES) {
-                val ok = runFullBlockPlanB(
+                val ok = runResampledFullBlock(
                     plan = plan,
                     expectedGeneration = expectedGeneration,
                     playbackSpeed = playbackSpeed,
@@ -1215,7 +1215,7 @@ class CausalStreamingSeparationEngine(
         return true
     }
 
-    private fun runFullBlockPlanB(
+    private fun runResampledFullBlock(
         plan: ChannelPairPlan,
         expectedGeneration: Long,
         playbackSpeed: Float,
@@ -1299,7 +1299,7 @@ class CausalStreamingSeparationEngine(
             val remainingSrc = (totalInputFrames - totalOutputFrames).toInt()
             emittedSrc = minOf(upProduced, remainingSrc)
             if (emittedSrc > 0) {
-                drySrcQueue!!.popAndRecombinePlanB(
+                drySrcQueue!!.popAndRecombineResidual(
                     frameCount = emittedSrc,
                     vocalSrcCompact = vocalSrcScratch,
                     sepPhysChannels = sepPhysChannels,
@@ -1406,7 +1406,7 @@ class CausalStreamingSeparationEngine(
         private const val PACKED_FLOATS = FRAMES_PER_BLOCK * CausalBand5FrontEnd.BINS * 4
         private const val ALIGNED_ENV_FLOATS = FRAMES_PER_BLOCK * CausalBand5FrontEnd.SHORT_BINS * 4
         private const val VOCAL_SPEC_FLOATS = FRAMES_PER_BLOCK * CausalBand5FrontEnd.BINS * 4
-        private const val PLAN_B_CHUNK_FRAMES = BLOCK_SAMPLES
+        private const val RESAMPLED_CHUNK_FRAMES = BLOCK_SAMPLES
 
         private val EMPTY_INT_ARRAY = IntArray(0)
         private val EMPTY_FLOAT_ARRAY = FloatArray(0)
