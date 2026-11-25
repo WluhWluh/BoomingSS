@@ -153,7 +153,7 @@ class PolyphaseSincResamplerTest {
     }
 
     @Test
-    fun `plan B vocal-only upsampling at 96 kHz preserves 24 kHz ultrasonic harmonic and exact identity reconstruction`() {
+    fun `vocal-only upsampling at 96 kHz preserves 24 kHz ultrasonic harmonic and exact identity reconstruction`() {
         val srcRate = 96_000
         val nFrames = 24_000 // 250 ms
         val vocal1k = FloatArray(nFrames) { i -> (0.35 * sin(2.0 * PI * 1_000.0 * i / srcRate)).toFloat() }
@@ -177,7 +177,7 @@ class PolyphaseSincResamplerTest {
         // Extract the 44.1 kHz vocal stem (in real engine: CausalBand5 model output) by resampling true vocal1k
         val vocal44 = resampleWhole(srcRate, 44_100, 1, vocal1k)
 
-        // Step 3: Plan B — upsample ONLY vocal_44k back to 96 kHz
+        // Step 3: Upsample ONLY vocal_44k back to 96 kHz
         val vocal96Full = resampleWhole(44_100, srcRate, 1, vocal44)
         assertTrue(vocal96Full.size >= nFrames)
         val vocal96 = vocal96Full.copyOf(nFrames)
@@ -191,7 +191,7 @@ class PolyphaseSincResamplerTest {
             val err = abs((vocal96[i] + accomp96[i]) - dry96[i])
             if (err > maxIdentityErr) maxIdentityErr = err
         }
-        assertTrue("Plan B identity error too high: $maxIdentityErr", maxIdentityErr < 1e-6f)
+        assertTrue("Vocal-only residual identity error too high: $maxIdentityErr", maxIdentityErr < 1e-6f)
 
         // Measure interior frequency components of vocal96 and accomp96
         val trim96 = 512

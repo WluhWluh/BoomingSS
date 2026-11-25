@@ -28,4 +28,11 @@ val sourceSeparationFlavorModule = module {
             ),
         )
     } bind SourceSeparationRuntimeProvider::class
+
+    single {
+        PlaybackSeparationCoordinator(
+            runtimeProvider = get(),
+            modelRepository = get(),
+        )
+    } bind SourceSeparationPlaybackHooks::class
 }

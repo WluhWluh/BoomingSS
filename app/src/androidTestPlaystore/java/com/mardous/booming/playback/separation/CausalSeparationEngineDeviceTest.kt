@@ -32,7 +32,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * End-to-end on-device Stage 3 integration test running the real `model-fp16.tflite` through a
+ * End-to-end on-device streaming separation integration test running the real `model-fp16.tflite` through a
  * single [LiteRtCpuInferenceSession] and [CausalStreamingSeparationEngine] across consecutive
  * multi-format switches (`2ch 44.1k -> 6ch 48k -> 8ch Vorbis 48k -> 12ch 7.1.4 48k -> 1ch 44.1k -> 2ch 44.1k`).
  */
@@ -126,7 +126,7 @@ class CausalSeparationEngineDeviceTest {
 
                 val engine = CausalStreamingSeparationEngine(session)
                 try {
-                    // Stage 1: 2ch 44.1 kHz direct baseline (1P)
+                    // Pass 1: 2ch 44.1 kHz direct baseline (1P)
                     val stage1 = runFormatStage(
                         label = "2ch-44.1k",
                         engine = engine,
@@ -146,7 +146,7 @@ class CausalSeparationEngineDeviceTest {
                     val vocalRms = rms(stage1.vocal)
                     assertTrue("Expected real FP16 model to emit non-trivial vocal energy, rms=$vocalRms", vocalRms > 1e-4)
 
-                    // Stage 2: 6ch (5.1 SMPTE) 48 kHz Plan B (3P + LFE@3)
+                    // Pass 2: 6ch (5.1 SMPTE) 48 kHz resampled residual (3P + LFE@3)
                     runFormatStage(
                         label = "6ch-5.1-48k",
                         engine = engine,
@@ -164,7 +164,7 @@ class CausalSeparationEngineDeviceTest {
                         abi = abiResult.processAbi,
                     )
 
-                    // Stage 3: 8ch (7.1 Vorbis/Opus physical layout) 48 kHz Plan B (4P + LFE@7)
+                    // Pass 3: 8ch (7.1 Vorbis/Opus physical layout) 48 kHz resampled residual (4P + LFE@7)
                     runFormatStage(
                         label = "8ch-7.1-vorbis-48k",
                         engine = engine,
@@ -183,7 +183,7 @@ class CausalSeparationEngineDeviceTest {
                         abi = abiResult.processAbi,
                     )
 
-                    // Stage 4: 12ch (7.1.4 Atmos) 48 kHz Plan B (6P + LFE@3)
+                    // Pass 4: 12ch (7.1.4 Atmos) 48 kHz resampled residual (6P + LFE@3)
                     runFormatStage(
                         label = "12ch-7.1.4-48k",
                         engine = engine,
@@ -201,7 +201,7 @@ class CausalSeparationEngineDeviceTest {
                         abi = abiResult.processAbi,
                     )
 
-                    // Stage 5: 1ch (Mono) 44.1 kHz direct (elastic shrink 6P -> 1P)
+                    // Pass 5: 1ch (Mono) 44.1 kHz direct (elastic shrink 6P -> 1P)
                     runFormatStage(
                         label = "1ch-mono-44.1k",
                         engine = engine,
@@ -219,7 +219,7 @@ class CausalSeparationEngineDeviceTest {
                         abi = abiResult.processAbi,
                     )
 
-                    // Stage 6: Return to 2ch 44.1 kHz + primeHistory(1536) + reset() bit-exact determinism
+                    // Pass 6: Return to 2ch 44.1 kHz + primeHistory(1536) + reset() bit-exact determinism
                     val stereoFormat = SeparationAudioFormat(
                         sampleRateHz = 44_100,
                         channelCount = 2,
