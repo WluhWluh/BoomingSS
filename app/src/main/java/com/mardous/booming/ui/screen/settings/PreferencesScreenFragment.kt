@@ -37,6 +37,7 @@ import androidx.navigation.fragment.findNavController
 import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
+import androidx.preference.SwitchPreferenceCompat
 import coil3.SingletonImageLoader
 import com.google.android.material.color.DynamicColors
 import com.mardous.booming.BuildConfig
@@ -53,6 +54,7 @@ import com.mardous.booming.extensions.requestContext
 import com.mardous.booming.extensions.showToast
 import com.mardous.booming.extensions.utilities.dateStr
 import com.mardous.booming.extensions.utilities.toEnum
+import com.mardous.booming.playback.separation.SourceSeparationController
 import com.mardous.booming.ui.component.compose.languageEntries
 import com.mardous.booming.ui.component.preferences.ProgressIndicatorPreference
 import com.mardous.booming.ui.component.preferences.SwitchWithButtonPreference
@@ -101,6 +103,7 @@ import com.mardous.booming.util.USE_FOLDER_ART
 import com.mardous.booming.util.WHITELIST_ENABLED
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import org.koin.android.ext.android.getKoin
 import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.activityViewModel
 
@@ -113,6 +116,21 @@ class AppearancePreferencesFragment : PreferenceScreenFragment() {
 class NowPlayingPreferencesFragment : PreferenceScreenFragment() {
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         addPreferencesFromResource(R.xml.preferences_screen_now_playing)
+        val separationPreference = findPreference<SwitchPreferenceCompat>(
+            SourceSeparationController.PREF_QUICK_CONTROLS_VISIBLE,
+        )
+        if (separationPreference != null) {
+            val separationController = getKoin().getOrNull<SourceSeparationController>()
+            if (separationController == null || !separationController.isFeatureAvailable) {
+                separationPreference.parent?.removePreference(separationPreference)
+            } else {
+                separationPreference.setOnPreferenceChangeListener { _, newValue ->
+                    val visible = (newValue as? Boolean) ?: true
+                    separationController.onQuickControlsVisibilityChanged(visible)
+                    true
+                }
+            }
+        }
     }
 }
 

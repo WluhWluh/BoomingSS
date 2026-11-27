@@ -30,6 +30,7 @@ import kotlin.math.ceil
  */
 internal interface SeparationSinkCallbacks {
     fun onSessionPhaseChanged(phase: SeparationSessionPhase, isAudioOffloadBlocked: Boolean) {}
+    fun onPlaybackActiveChanged(isPlaying: Boolean) {}
     fun onUnsupportedTrackBypassed(
         reason: SeparationUnsupportedReason,
         trigger: UnsupportedNoticeTrigger,
@@ -196,6 +197,7 @@ internal class SourceSeparationAudioSink(
     private var writtenFramesSinceReset: Long = 0L
 
     // Preserved across inner.handleBuffer() == false retries for reference-identity compliance.
+    private var bypassInnerPendingBuffer: ByteBuffer? = null
     private var innerPendingBuffer: ByteBuffer? = null
     private var innerPendingPtsUs: Long = 0L
     private var innerPendingFrameCount: Int = 0
@@ -559,6 +561,7 @@ internal class SourceSeparationAudioSink(
     }
 
     override fun play() {
+        val playbackStateChanged = !isPlaying
         isPlaying = true
         pausedRefillPendingOnSessionReady.set(false)
         if (pausedRefillActive) {
@@ -568,11 +571,18 @@ internal class SourceSeparationAudioSink(
                 transitionState(SinkState.RUN_WET)
             }
         }
+        if (playbackStateChanged) {
+            callbacks.onPlaybackActiveChanged(isPlaying = true)
+        }
         super.play()
     }
 
     override fun pause() {
+        val playbackStateChanged = isPlaying
         isPlaying = false
+        if (playbackStateChanged) {
+            callbacks.onPlaybackActiveChanged(isPlaying = false)
+        }
         super.pause()
     }
 
@@ -598,6 +608,18 @@ internal class SourceSeparationAudioSink(
         presentationTimeUs: Long,
         encodedAccessUnitCount: Int,
     ): Boolean {
+        if (bypassInnerPendingBuffer != null) {
+            val accepted = super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+            if (accepted) {
+                bypassInnerPendingBuffer = null
+                hasBufferedDryInInner = true
+                writtenFramesSinceReset++
+            } else {
+                bypassInnerPendingBuffer = buffer
+            }
+            return accepted
+        }
+
         applyPendingControlCommands(inHandleBuffer = true)
 
         // If a cross-format transition is pending, drain the previous track completely first.
@@ -613,15 +635,19 @@ internal class SourceSeparationAudioSink(
             if (accepted) {
                 hasBufferedDryInInner = true
                 writtenFramesSinceReset++
+            } else {
+                bypassInnerPendingBuffer = buffer
             }
             return accepted
         }
 
-        val format = activeEval?.separationFormat ?: return super.handleBuffer(
-            buffer,
-            presentationTimeUs,
-            encodedAccessUnitCount,
-        )
+        val format = activeEval?.separationFormat ?: run {
+            val accepted = super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+            if (!accepted) {
+                bypassInnerPendingBuffer = buffer
+            }
+            return accepted
+        }
 
         // Anchor stream PTS on the very first incoming buffer or right after a queued discontinuity.
         if (buffer.hasRemaining()) {
@@ -763,6 +789,7 @@ internal class SourceSeparationAudioSink(
     }
 
     override fun flush() {
+        bypassInnerPendingBuffer = null
         applyPendingControlCommands(inHandleBuffer = false)
         super.flush()
         clearStreamPipelineState(preservePausedRefill = pausedRefillActive)
@@ -825,6 +852,8 @@ internal class SourceSeparationAudioSink(
     }
 
     override fun reset() {
+        val wasPlaying = isPlaying
+        isPlaying = false
         pendingRouteRecalibration.set(false)
         graceActive.set(false)
         pausedRefillActive = false
@@ -836,12 +865,16 @@ internal class SourceSeparationAudioSink(
         clearStreamPipelineState(preservePausedRefill = false)
         calibrator.onStreamReset()
         super.reset()
+        if (wasPlaying) {
+            callbacks.onPlaybackActiveChanged(isPlaying = false)
+        }
         if (currentState != SinkState.BYPASS) {
             transitionState(SinkState.BYPASS)
         }
     }
 
     override fun release() {
+        isPlaying = false
         pendingRouteRecalibration.set(false)
         graceActive.set(false)
         pausedRefillActive = false
@@ -866,6 +899,9 @@ internal class SourceSeparationAudioSink(
         if (pendingRouteRecalibration.getAndSet(false) && !pausedRefillActive) {
             lastThrottledWallMs = TIME_UNSET_MS
             calibrator.onAudioRouteChanged()
+        }
+        if (bypassInnerPendingBuffer != null) {
+            return
         }
         val cmd = pendingControlCommand.getAndSet(null) ?: return
         val eval = activeEval
@@ -1642,6 +1678,7 @@ internal class SourceSeparationAudioSink(
     }
 
     private fun clearStreamPipelineState(preservePausedRefill: Boolean) {
+        bypassInnerPendingBuffer = null
         innerPendingBuffer = null
         innerPendingFrameCount = 0
         innerPendingPtsUs = 0L

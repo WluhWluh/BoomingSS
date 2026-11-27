@@ -1,5 +1,6 @@
 package com.mardous.booming.playback.separation
 
+import android.content.SharedPreferences
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -28,7 +29,9 @@ import com.mardous.booming.core.model.separation.SourceSeparationCapability
 import com.mardous.booming.core.model.separation.SourceSeparationMixCurve
 import com.mardous.booming.core.model.separation.SourceSeparationRuntimeState
 import com.mardous.booming.core.model.separation.UnsupportedNoticeTrigger
+import com.mardous.booming.data.preferences.SourceSeparationPreferencesStore
 import com.mardous.booming.data.repository.SourceSeparationModelRepository
+import com.mardous.booming.ui.screen.separation.SourceSeparationUiBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -41,6 +44,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -323,24 +327,46 @@ class PlaybackSeparationCoordinatorTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun playstoreFlavorModuleBindsCoordinatorAndHooksToSameSingleton() {
+    fun playstoreFlavorModuleBindsCoordinatorHooksAndController() {
         val fakeRuntime = FakeRuntimeProvider { Result.success(FakeInferenceSession()) }
+        val fakePrefs = Proxy.newProxyInstance(
+            SharedPreferences::class.java.classLoader,
+            arrayOf(SharedPreferences::class.java),
+        ) { _, method, args ->
+            when (method.name) {
+                "getBoolean" -> args?.getOrNull(1) ?: true
+                else -> null
+            }
+        } as SharedPreferences
+        val fakeStore = object : SourceSeparationPreferencesStore {
+            override suspend fun readSavedBlend(): Float = SourceSeparationMixCurve.DEFAULT_BLEND
+            override suspend fun writeSavedBlend(blend: Float) = Unit
+        }
         val testOverrides = module {
             single<SourceSeparationModelRepository> { FakeModelRepository() }
             single<SourceSeparationRuntimeProvider> { fakeRuntime }
+            single<SourceSeparationPreferencesStore> { fakeStore }
+            single<SharedPreferences> { fakePrefs }
         }
         val app = koinApplication {
             allowOverride(true)
             modules(sourceSeparationFlavorModule, testOverrides)
         }
+        var controller: RealSourceSeparationController? = null
         try {
             val hooks = app.koin.getOrNull<SourceSeparationPlaybackHooks>()
             val coordinator = app.koin.getOrNull<PlaybackSeparationCoordinator>()
+            val resolvedController = app.koin.getOrNull<SourceSeparationController>()
+            controller = resolvedController as? RealSourceSeparationController
             assertNotNull(hooks)
             assertNotNull(coordinator)
+            assertNotNull(resolvedController)
+            assertNotNull(app.koin.getOrNull<SourceSeparationUiBridge>())
             assertSame(coordinator, hooks)
+            assertTrue(resolvedController!!.isFeatureAvailable)
             hooks?.release()
         } finally {
+            controller?.close()
             app.close()
         }
     }
@@ -644,6 +670,77 @@ class PlaybackSeparationCoordinatorTest {
             assertFalse(coordinator.snapshot.value.userEnabled)
         } finally {
             collectJob.cancel()
+            coordinator.release()
+        }
+    }
+
+    @Test
+    fun performanceLoadPromotesFromPrefillThrottlesDuringWetAndClearsOutsideWet() {
+        val clockMs = AtomicLong(1_000L)
+        val nanoClock = AtomicLong(0L)
+        val blockDurationNanos = AtomicLong(23_220_000L) // ~25% of 92.88 ms block budget
+        val fakeRuntime = FakeRuntimeProvider {
+            Result.success(
+                FakeInferenceSession(onRunPair = {
+                    nanoClock.addAndGet(blockDurationNanos.get())
+                }),
+            )
+        }
+        val coordinator = createCoordinator(
+            runtimeProvider = fakeRuntime,
+            clockMs = clockMs,
+            nanoClock = nanoClock,
+        )
+        try {
+            val sink = coordinator.wrapAudioSink(FakeInnerAudioSink())
+            sink.configure(pcmConfig("perf-load-track"))
+            sink.play()
+            sink.flush()
+
+            assertNull(coordinator.snapshot.value.performanceLoadPercent)
+
+            coordinator.setEnabled(true)
+            pumpIntoRunningWet(coordinator, sink)
+
+            // Prefill blocks promote immediately upon entering RUNNING_WET with zero blank flicker.
+            assertEquals(25, coordinator.snapshot.value.performanceLoadPercent)
+
+            // Raise per-block cost to ~60% but advance wall clock by only 100 ms (< 350 ms throttle).
+            blockDurationNanos.set(55_728_000L)
+            clockMs.addAndGet(100L)
+            sink.handleBuffer(makePcm16Buffer(4_096), 1_000_000L, 1)
+            Thread.sleep(40)
+            assertEquals(25, coordinator.snapshot.value.performanceLoadPercent)
+
+            // Once >= 350 ms have elapsed since the previous publication, updated EMA publishes.
+            clockMs.addAndGet(300L)
+            var pts = 1_100_000L
+            waitUntil("throttled performance load updates above 25%") {
+                sink.handleBuffer(makePcm16Buffer(4_096), pts, 1)
+                pts += SourceSeparationAudioSink.framesToDurationUs(4_096L, 44_100)
+                (coordinator.snapshot.value.performanceLoadPercent ?: 0) > 25
+            }
+            val steadyLoadBeforePause = coordinator.snapshot.value.performanceLoadPercent
+            assertNotNull(steadyLoadBeforePause)
+            assertTrue(coordinator.snapshot.value.isPlaying)
+
+            // Pausing keeps RUNNING_WET, reports isPlaying=false, and clears the stale load reading.
+            sink.pause()
+            assertFalse(coordinator.snapshot.value.isPlaying)
+            assertEquals(SeparationSessionPhase.RUNNING_WET, coordinator.snapshot.value.sessionPhase)
+            assertNull(coordinator.snapshot.value.performanceLoadPercent)
+
+            // Resuming restores the cached EMA immediately without flashing Starting.
+            sink.play()
+            assertTrue(coordinator.snapshot.value.isPlaying)
+            assertEquals(steadyLoadBeforePause, coordinator.snapshot.value.performanceLoadPercent)
+
+            // Manual disable enters GRACE_UNITY and clears performanceLoadPercent immediately.
+            coordinator.setEnabled(false)
+            sink.handleBuffer(makePcm16Buffer(1_024), pts, 1)
+            assertEquals(SeparationSessionPhase.GRACE_UNITY, coordinator.snapshot.value.sessionPhase)
+            assertNull(coordinator.snapshot.value.performanceLoadPercent)
+        } finally {
             coordinator.release()
         }
     }

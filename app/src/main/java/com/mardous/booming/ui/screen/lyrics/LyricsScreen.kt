@@ -2,13 +2,17 @@ package com.mardous.booming.ui.screen.lyrics
 
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.fillMaxSize
@@ -54,6 +58,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
@@ -295,7 +300,13 @@ fun CoverLyricsScreen(
     lyricsViewModel: LyricsViewModel,
     playerViewModel: PlayerViewModel,
     onExpandClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    trailingOverlayControl: (
+        @Composable (
+            availableHeight: Dp,
+            onAvoidanceChanged: (endClearance: Dp, extraBottomPadding: Dp) -> Unit,
+        ) -> Unit
+    )? = null,
 ) {
     val context = LocalContext.current
     val isPowerSaveMode = context.isPowerSaveMode()
@@ -309,13 +320,30 @@ fun CoverLyricsScreen(
         initial = PlayerColorScheme.themeColorScheme(context)
     )
 
+    val hasTrailingControl = trailingOverlayControl != null
+    var targetEndClearance by remember(hasTrailingControl) { mutableStateOf(0.dp) }
+    var targetExtraBottomPadding by remember(hasTrailingControl) { mutableStateOf(0.dp) }
+    val animatedEndClearance by animateDpAsState(
+        targetValue = targetEndClearance,
+        label = "coverLyricsEndClearance",
+    )
+    val animatedExtraBottomPadding by animateDpAsState(
+        targetValue = targetExtraBottomPadding,
+        label = "coverLyricsExtraBottomPadding",
+    )
+
     PlayerTheme(playerColorScheme) {
-        Box(modifier = modifier.fillMaxSize()) {
+        BoxWithConstraints(modifier = modifier.fillMaxSize()) {
             LyricsSurface(
                 uiState = uiState,
                 playerViewModel = playerViewModel,
                 settings = lyricsViewSettings,
-                contentPadding = PaddingValues(vertical = 72.dp, horizontal = 12.dp),
+                contentPadding = PaddingValues(
+                    start = 12.dp,
+                    top = 72.dp,
+                    end = 12.dp,
+                    bottom = 72.dp + animatedExtraBottomPadding,
+                ),
                 fadingEdges = FadingEdges(top = 72.dp, bottom = 64.dp),
                 textAlign = TextAlign.Center,
                 isPlaying = isPlaying,
@@ -327,24 +355,36 @@ fun CoverLyricsScreen(
                         playerViewModel.play()
                     }
                 },
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(end = animatedEndClearance),
             )
 
-            FilledIconButton(
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Bottom,
                 modifier = Modifier
-                    .wrapContentSize()
                     .align(Alignment.BottomEnd)
                     .padding(16.dp),
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.onSurface,
-                    contentColor = MaterialTheme.colorScheme.surface
-                ),
-                onClick = onExpandClick
             ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_open_in_full_24dp),
-                    contentDescription = stringResource(R.string.action_lyrics_editor)
-                )
+                FilledIconButton(
+                    modifier = Modifier.wrapContentSize(),
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.onSurface,
+                        contentColor = MaterialTheme.colorScheme.surface,
+                    ),
+                    onClick = onExpandClick,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_open_in_full_24dp),
+                        contentDescription = stringResource(R.string.action_lyrics_editor),
+                    )
+                }
+
+                trailingOverlayControl?.invoke(this@BoxWithConstraints.maxHeight) { endClearance, extraBottomPadding ->
+                    targetEndClearance = endClearance
+                    targetExtraBottomPadding = extraBottomPadding
+                }
             }
         }
     }

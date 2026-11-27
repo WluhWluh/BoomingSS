@@ -30,8 +30,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 data class PlaybackSeparationSnapshot(
     val userEnabled: Boolean = false,
+    val isPlaying: Boolean = false,
     val sessionPhase: SeparationSessionPhase = SeparationSessionPhase.IDLE,
     val unsupportedReason: SeparationUnsupportedReason? = null,
+    val performanceLoadPercent: Int? = null,
     val savedBlend: Float = SourceSeparationMixCurve.DEFAULT_BLEND,
     val liveBlend: Float = SourceSeparationMixCurve.DEFAULT_BLEND,
     val bitPerfectBlocked: Boolean = false,
@@ -114,8 +116,12 @@ class PlaybackSeparationCoordinator internal constructor(
     private var attachedPlayerListener: Player.Listener? = null
 
     private var userEnabled: Boolean = false
+    private var latestIsPlaying: Boolean = false
     private var latestPhase: SeparationSessionPhase = SeparationSessionPhase.IDLE
     private var latestUnsupportedReason: SeparationUnsupportedReason? = null
+    private var cachedPerformanceLoadPercent: Int? = null
+    private var publishedPerformanceLoadPercent: Int? = null
+    private var lastPerformanceLoadPublishMs: Long = Long.MIN_VALUE
     private var savedBlend: Float = SourceSeparationMixCurve.DEFAULT_BLEND
     private var liveBlend: Float = SourceSeparationMixCurve.DEFAULT_BLEND
     private var bitPerfectBlocked: Boolean = false
@@ -186,6 +192,10 @@ class PlaybackSeparationCoordinator internal constructor(
                     sinkRef?.onWorkerEosDrained(generation)
                 }
 
+                override fun onPerformanceLoadUpdated(loadPercent: Int?) {
+                    handlePerformanceLoadUpdated(bindingId = bindingId, loadPercent = loadPercent)
+                }
+
                 override fun onOverloadDetected(
                     consecutiveCount: Int,
                     lastElapsedMs: Double,
@@ -237,6 +247,24 @@ class PlaybackSeparationCoordinator internal constructor(
                             sinkRef?.currentUnsupportedReason ?: latestUnsupportedReason
                         } else {
                             null
+                        }
+                        syncPerformanceLoadForPhaseLocked(phase)
+                        publishStateLocked()
+                    }
+                }
+
+                override fun onPlaybackActiveChanged(isPlaying: Boolean) {
+                    synchronized(stateLock) {
+                        if (activeBinding?.id != bindingId || latestIsPlaying == isPlaying) return
+                        latestIsPlaying = isPlaying
+                        if (!isPlaying) {
+                            clearPerformanceLoadLocked(clearCached = false)
+                        } else if (latestPhase == SeparationSessionPhase.RUNNING_WET) {
+                            val cached = cachedPerformanceLoadPercent
+                            if (publishedPerformanceLoadPercent == null && cached != null) {
+                                publishedPerformanceLoadPercent = cached
+                                lastPerformanceLoadPublishMs = Long.MIN_VALUE
+                            }
                         }
                         publishStateLocked()
                     }
@@ -303,9 +331,11 @@ class PlaybackSeparationCoordinator internal constructor(
         synchronized(stateLock) {
             previousBinding = activeBinding
             activeBinding = newBinding
+            latestIsPlaying = false
             latestPhase = SeparationSessionPhase.IDLE
             latestUnsupportedReason = null
             latestOffloadBlocked = false
+            clearPerformanceLoadLocked(clearCached = true)
             shouldActivateImmediately = userEnabled && !bitPerfectBlocked
             initialBlend = liveBlend
             publishStateLocked()
@@ -369,6 +399,7 @@ class PlaybackSeparationCoordinator internal constructor(
                         latestPhase = SeparationSessionPhase.IDLE
                         latestUnsupportedReason = null
                         latestOffloadBlocked = false
+                        clearPerformanceLoadLocked(clearCached = true)
                     }
                 }
                 emitConflictEvent = wasUserEnabled
@@ -446,9 +477,11 @@ class PlaybackSeparationCoordinator internal constructor(
             pausedRefillEligible.set(false)
             userEnabled = false
             faultEmittedForCurrentActivation = false
+            latestIsPlaying = false
             latestPhase = SeparationSessionPhase.IDLE
             latestUnsupportedReason = null
             latestOffloadBlocked = false
+            clearPerformanceLoadLocked(clearCached = true)
             publishStateLocked()
         }
 
@@ -523,6 +556,7 @@ class PlaybackSeparationCoordinator internal constructor(
                     latestPhase = SeparationSessionPhase.IDLE
                     latestUnsupportedReason = null
                     latestOffloadBlocked = false
+                    clearPerformanceLoadLocked(clearCached = true)
                 }
                 publishStateLocked()
             }
@@ -588,6 +622,7 @@ class PlaybackSeparationCoordinator internal constructor(
                 latestPhase = SeparationSessionPhase.IDLE
                 latestUnsupportedReason = null
                 latestOffloadBlocked = false
+                clearPerformanceLoadLocked(clearCached = true)
             }
             publishStateLocked()
             current
@@ -639,6 +674,7 @@ class PlaybackSeparationCoordinator internal constructor(
                 sinkToStop = activeBinding?.audioSink
             }
             shouldEmitEvent = wasActive
+            clearPerformanceLoadLocked(clearCached = true)
             publishStateLocked()
         }
 
@@ -648,11 +684,85 @@ class PlaybackSeparationCoordinator internal constructor(
         }
     }
 
+    private fun handlePerformanceLoadUpdated(bindingId: Long, loadPercent: Int?) {
+        synchronized(stateLock) {
+            if (activeBinding?.id != bindingId) return
+            if (loadPercent == null) {
+                val changed = publishedPerformanceLoadPercent != null
+                clearPerformanceLoadLocked(clearCached = true)
+                if (changed) {
+                    publishStateLocked()
+                }
+                return
+            }
+
+            when (latestPhase) {
+                SeparationSessionPhase.PREFILLING -> {
+                    cachedPerformanceLoadPercent = loadPercent
+                }
+
+                SeparationSessionPhase.RUNNING_WET -> {
+                    cachedPerformanceLoadPercent = loadPercent
+                    if (!latestIsPlaying) return
+                    val nowMs = clockMs()
+                    val firstReading = publishedPerformanceLoadPercent == null
+                    val intervalElapsed = lastPerformanceLoadPublishMs == Long.MIN_VALUE ||
+                        (nowMs - lastPerformanceLoadPublishMs) >= DEFAULT_PERFORMANCE_LOAD_PUBLISH_INTERVAL_MS
+                    if (firstReading || (loadPercent != publishedPerformanceLoadPercent && intervalElapsed)) {
+                        publishedPerformanceLoadPercent = loadPercent
+                        lastPerformanceLoadPublishMs = nowMs
+                        publishStateLocked()
+                    }
+                }
+
+                else -> Unit
+            }
+        }
+    }
+
+    private fun syncPerformanceLoadForPhaseLocked(phase: SeparationSessionPhase) {
+        when (phase) {
+            SeparationSessionPhase.RUNNING_WET -> {
+                if (!latestIsPlaying) {
+                    clearPerformanceLoadLocked(clearCached = false)
+                } else {
+                    val cached = cachedPerformanceLoadPercent
+                    if (publishedPerformanceLoadPercent == null && cached != null) {
+                        publishedPerformanceLoadPercent = cached
+                        lastPerformanceLoadPublishMs = clockMs()
+                    }
+                }
+            }
+
+            SeparationSessionPhase.PREFILLING -> {
+                publishedPerformanceLoadPercent = null
+                lastPerformanceLoadPublishMs = Long.MIN_VALUE
+            }
+
+            SeparationSessionPhase.IDLE,
+            SeparationSessionPhase.LOADING_MODEL,
+            SeparationSessionPhase.GRACE_UNITY,
+            SeparationSessionPhase.BYPASS_UNSUPPORTED,
+            SeparationSessionPhase.DEGRADED,
+            -> clearPerformanceLoadLocked(clearCached = true)
+        }
+    }
+
+    private fun clearPerformanceLoadLocked(clearCached: Boolean) {
+        if (clearCached) {
+            cachedPerformanceLoadPercent = null
+        }
+        publishedPerformanceLoadPercent = null
+        lastPerformanceLoadPublishMs = Long.MIN_VALUE
+    }
+
     private fun publishStateLocked() {
         val current = PlaybackSeparationSnapshot(
             userEnabled = userEnabled,
+            isPlaying = latestIsPlaying,
             sessionPhase = latestPhase,
             unsupportedReason = latestUnsupportedReason,
+            performanceLoadPercent = publishedPerformanceLoadPercent,
             savedBlend = savedBlend,
             liveBlend = liveBlend,
             bitPerfectBlocked = bitPerfectBlocked,
@@ -660,5 +770,9 @@ class PlaybackSeparationCoordinator internal constructor(
         )
         _snapshot.value = current
         _isAudioOffloadBlocked.value = latestOffloadBlocked
+    }
+
+    companion object {
+        const val DEFAULT_PERFORMANCE_LOAD_PUBLISH_INTERVAL_MS: Long = 350L
     }
 }
