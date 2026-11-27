@@ -2,9 +2,11 @@ package com.mardous.booming.playback.separation
 
 import com.mardous.booming.core.model.separation.BlockProcessMetrics
 import com.mardous.booming.core.model.separation.CausalBand5ModelContract
+import kotlin.math.roundToInt
 
 /**
- * Thread-safe consecutive real-time overload tracker (`K = 5` blocks by default).
+ * Thread-safe consecutive real-time overload tracker (`K = 5` blocks by default) and smoothed
+ * per-block performance load estimator.
  */
 internal class SeparationOverloadTracker(
     private val consecutiveLimit: Int = DEFAULT_CONSECUTIVE_LIMIT,
@@ -15,6 +17,7 @@ internal class SeparationOverloadTracker(
 
     private var consecutiveSlowBlockCount: Int = 0
     private var consecutiveWetUnderrunCount: Int = 0
+    private var emaLoadPercent: Double = Double.NaN
 
     @Volatile
     var consecutiveOverloadCount: Int = 0
@@ -28,6 +31,10 @@ internal class SeparationOverloadTracker(
     var lastElapsedMs: Double = 0.0
         private set
 
+    @Volatile
+    var smoothedLoadPercent: Int? = null
+        private set
+
     /**
      * Evaluates one processed inference block against the speed-adjusted real-time budget.
      * Returns `true` once [consecutiveOverloadCount] reaches [consecutiveLimit].
@@ -37,6 +44,7 @@ internal class SeparationOverloadTracker(
         val budgetMs = effectiveBlockBudgetMs(playbackSpeed)
         lastEffectiveBudgetMs = budgetMs
         lastElapsedMs = metrics.elapsedMs
+        updateSmoothedLoadPercentLocked(metrics.elapsedMs, budgetMs)
         if (metrics.elapsedMs > budgetMs) {
             consecutiveSlowBlockCount++
         } else {
@@ -68,7 +76,7 @@ internal class SeparationOverloadTracker(
         consecutiveOverloadCount = consecutiveSlowBlockCount
     }
 
-    /** Resets all counters on stream flush, format switch, or session restart. */
+    /** Resets all counters and smoothed load estimates on format switch or session restart. */
     @Synchronized
     fun reset() {
         consecutiveSlowBlockCount = 0
@@ -76,10 +84,26 @@ internal class SeparationOverloadTracker(
         consecutiveOverloadCount = 0
         lastEffectiveBudgetMs = NOMINAL_BLOCK_DURATION_MS
         lastElapsedMs = 0.0
+        emaLoadPercent = Double.NaN
+        smoothedLoadPercent = null
+    }
+
+    // [导读] 首块直接赋值避免冷启动爬坡延迟，后续按 EMA (alpha = 0.25) 平滑滤波，且过滤非有限耗时。
+    private fun updateSmoothedLoadPercentLocked(elapsedMs: Double, budgetMs: Double) {
+        if (!elapsedMs.isFinite() || !budgetMs.isFinite() || budgetMs <= 0.0) return
+        val instantLoad = ((elapsedMs / budgetMs) * 100.0).coerceAtLeast(0.0)
+        val updated = if (emaLoadPercent.isNaN()) {
+            instantLoad
+        } else {
+            LOAD_EMA_ALPHA * instantLoad + (1.0 - LOAD_EMA_ALPHA) * emaLoadPercent
+        }
+        emaLoadPercent = updated
+        smoothedLoadPercent = updated.roundToInt().coerceAtLeast(0)
     }
 
     companion object {
         const val DEFAULT_CONSECUTIVE_LIMIT: Int = 5
+        const val LOAD_EMA_ALPHA: Double = 0.25
         const val NOMINAL_BLOCK_DURATION_MS: Double =
             CausalBand5ModelContract.BLOCK_SAMPLES.toDouble() * 1_000.0 /
                 CausalBand5ModelContract.SAMPLE_RATE_HZ.toDouble()

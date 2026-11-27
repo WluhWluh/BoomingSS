@@ -428,6 +428,53 @@ class PlaybackSeparationPrimitivesTest {
         assertEquals(5, tracker.consecutiveOverloadCount)
     }
 
+    @Test
+    fun overloadTrackerComputesSmoothedPerformanceLoadAndResetsCleanly() {
+        val tracker = SeparationOverloadTracker()
+        assertNull(tracker.smoothedLoadPercent)
+
+        val budget1x = SeparationOverloadTracker.effectiveBlockBudgetMs(1.0f)
+
+        // First block initializes EMA directly without cold-start ramp lag (25%).
+        tracker.recordBlock(
+            BlockProcessMetrics(elapsedMs = budget1x * 0.25, budgetMs = budget1x, rtf = 0.25, pairCount = 1, nonFiniteRecovered = false),
+            playbackSpeed = 1.0f,
+        )
+        assertEquals(25, tracker.smoothedLoadPercent)
+
+        // Second block at 60% blends with alpha=0.25 -> 0.25*60 + 0.75*25 = 33.75 -> 34%.
+        tracker.recordBlock(
+            BlockProcessMetrics(elapsedMs = budget1x * 0.60, budgetMs = budget1x, rtf = 0.60, pairCount = 1, nonFiniteRecovered = false),
+            playbackSpeed = 1.0f,
+        )
+        assertEquals(34, tracker.smoothedLoadPercent)
+
+        // Speeding up to 1.5x shrinks budget to 61.92 ms; 0.50*budget1x becomes 75% instant load -> 44%.
+        tracker.recordBlock(
+            BlockProcessMetrics(elapsedMs = budget1x * 0.50, budgetMs = budget1x, rtf = 0.50, pairCount = 1, nonFiniteRecovered = false),
+            playbackSpeed = 1.5f,
+        )
+        assertEquals(44, tracker.smoothedLoadPercent)
+
+        // Non-finite elapsed time must be ignored without poisoning the EMA.
+        tracker.recordBlock(
+            BlockProcessMetrics(elapsedMs = Double.NaN, budgetMs = budget1x, rtf = 0.0, pairCount = 1, nonFiniteRecovered = false),
+            playbackSpeed = 1.0f,
+        )
+        assertEquals(44, tracker.smoothedLoadPercent)
+
+        // Reset clears EMA so the next measurement starts cleanly with no prior bias.
+        tracker.reset()
+        assertNull(tracker.smoothedLoadPercent)
+
+        // Over-budget blocks can exceed 100% honestly.
+        tracker.recordBlock(
+            BlockProcessMetrics(elapsedMs = budget1x * 1.25, budgetMs = budget1x, rtf = 1.25, pairCount = 1, nonFiniteRecovered = false),
+            playbackSpeed = 1.0f,
+        )
+        assertEquals(125, tracker.smoothedLoadPercent)
+    }
+
     // -------------------------------------------------------------------------
     // OpusHeadParser
     // -------------------------------------------------------------------------

@@ -1,6 +1,7 @@
 package com.mardous.booming.playback.separation
 
 import com.mardous.booming.data.repository.SourceSeparationModelRepository
+import com.mardous.booming.ui.screen.separation.SourceSeparationUiBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -17,7 +18,7 @@ import org.koin.dsl.koinApplication
 class FdroidSeparationModuleTest {
 
     @Test
-    fun `fdroid flavor module leaves runtime provider and playback hooks unregistered`() {
+    fun `fdroid flavor module leaves separation runtime hooks controller and ui bridge unregistered`() {
         val app = koinApplication {
             modules(sourceSeparationFlavorModule)
         }
@@ -25,6 +26,8 @@ class FdroidSeparationModuleTest {
             assertNull(app.koin.getOrNull<SourceSeparationRuntimeProvider>())
             assertNull(app.koin.getOrNull<SourceSeparationModelRepository>())
             assertNull(app.koin.getOrNull<SourceSeparationPlaybackHooks>())
+            assertNull(app.koin.getOrNull<SourceSeparationController>())
+            assertNull(app.koin.getOrNull<SourceSeparationUiBridge>())
         } finally {
             app.close()
         }

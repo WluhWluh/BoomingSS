@@ -944,4 +944,63 @@ class SourceSeparationAudioSinkTest {
             h.shutdown()
         }
     }
+
+    @Test
+    fun coldEnableWhileBypassInnerBufferIsPendingFinishesRetryBeforeEnteringAbsorbLead() {
+        val sessionGate = CountDownLatch(1)
+        val h = Harness(
+            createSessionHook = {
+                sessionGate.await(5, TimeUnit.SECONDS)
+                Result.success(FakeInferenceSession())
+            },
+        )
+        try {
+            h.sink.configure(pcmConfig("cold-pending-bypass"))
+            h.sink.play()
+
+            // First buffer accepted so inner AudioTrack holds buffered dry audio.
+            assertTrue(h.sink.handleBuffer(makePcm16Buffer(2_048), 0L, 1))
+            assertEquals(SourceSeparationAudioSink.SinkState.BYPASS, h.sink.currentState)
+
+            // Steady-state full AudioTrack: inner rejects codecBuf twice, caching inputBuffer === codecBuf.
+            h.inner.rejectNextHandleBufferCount = 2
+            val pendingCodecBuf = makePcm16Buffer(2_048)
+            assertFalse(h.sink.handleBuffer(pendingCodecBuf, 46_439L, 1))
+            assertSame(pendingCodecBuf, h.inner.lastRejectedBufferRef)
+
+            // Cold-enable separation while inner still holds pendingCodecBuf (session compiling in background).
+            h.sink.setSeparationEnabled(enabled = true, blend = 0.0f)
+
+            // Retry #1 still rejected -> must forward exact pendingCodecBuf to inner and stay in BYPASS.
+            assertFalse(h.sink.handleBuffer(pendingCodecBuf, 46_439L, 1))
+            assertSame(pendingCodecBuf, h.inner.lastRejectedBufferRef)
+            assertEquals(SourceSeparationAudioSink.SinkState.BYPASS, h.sink.currentState)
+
+            // Retry #2 accepted -> inner clears inputBuffer without flushing.
+            assertTrue(h.sink.handleBuffer(pendingCodecBuf, 46_439L, 1))
+            assertEquals(null, h.inner.lastRejectedBufferRef)
+
+            // Next fresh codec buffer consumes deferred Enable -> ABSORB_LEAD -> timeout to PRIME_DRY
+            // writes outputByteBuffer to inner with zero DefaultAudioSink reference-identity failure.
+            assertTrue(h.sink.handleBuffer(makePcm16Buffer(4_096), 92_879L, 1))
+            assertEquals(SourceSeparationAudioSink.SinkState.ABSORB_LEAD, h.sink.currentState)
+            assertEquals(0, h.inner.flushCount)
+
+            h.clockMs.addAndGet(SourceSeparationAudioSink.DEFAULT_ABSORB_LEAD_WAIT_MAX_MS + 10L)
+            assertTrue(h.sink.handleBuffer(makePcm16Buffer(4_096), 185_759L, 1))
+            assertEquals(SourceSeparationAudioSink.SinkState.PRIME_DRY, h.sink.currentState)
+            assertEquals(0, h.inner.flushCount)
+
+            // Once cold session finishes compiling, wet frames anchor at writeCursor (8192) and promote to RUN_WET.
+            sessionGate.countDown()
+            h.waitForSessionReady()
+            assertTrue(h.sink.handleBuffer(makePcm16Buffer(4_096), 278_639L, 1))
+            h.waitForWetFrames(8_192 + 2_560)
+            assertTrue(h.sink.handleBuffer(makePcm16Buffer(4_096), 371_519L, 1))
+            assertEquals(SourceSeparationAudioSink.SinkState.RUN_WET, h.sink.currentState)
+        } finally {
+            sessionGate.countDown()
+            h.shutdown()
+        }
+    }
 }

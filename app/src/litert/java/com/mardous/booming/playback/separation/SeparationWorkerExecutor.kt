@@ -62,6 +62,7 @@ internal interface SeparationWorkerListener {
     fun onFormatRejected(generation: Long, reason: EngineFormatFailureReason) {}
     fun onStemsProduced(generation: Long, wetReadyCursor: Long) {}
     fun onEosDrained(generation: Long, wetReadyCursor: Long) {}
+    fun onPerformanceLoadUpdated(loadPercent: Int?) {}
     fun onOverloadDetected(consecutiveCount: Int, lastElapsedMs: Double, effectiveBudgetMs: Double) {}
     fun onRuntimeFault(detail: String?) {}
 }
@@ -484,11 +485,13 @@ internal class SeparationWorkerExecutor(
                     WorkerCommand.ReleaseSession -> {
                         closeActiveEngine()
                         overloadTracker.reset()
+                        listener.onPerformanceLoadUpdated(null)
                     }
 
                     WorkerCommand.Shutdown -> {
                         closeActiveEngine()
                         overloadTracker.reset()
+                        listener.onPerformanceLoadUpdated(null)
                         lock.withLock {
                             purgeAllRemainingCommandsLocked()
                             workerThread = null
@@ -516,6 +519,7 @@ internal class SeparationWorkerExecutor(
         // Close any leftover engine before compiling a fresh session.
         closeActiveEngine()
         overloadTracker.reset()
+        listener.onPerformanceLoadUpdated(null)
 
         val modelState = try {
             runBlocking { modelRepository.inspectLocalModel() }
@@ -607,6 +611,7 @@ internal class SeparationWorkerExecutor(
 
             if (configuredFormat != cmd.format) {
                 overloadTracker.reset()
+                listener.onPerformanceLoadUpdated(null)
                 when (val result = engine.reconfigure(cmd.format)) {
                     is AudioFormatValidationResult.Unsupported -> {
                         configuredFormat = null
@@ -692,6 +697,7 @@ internal class SeparationWorkerExecutor(
     ) {
         if (generation != generationCounter.get()) return
         val overloaded = overloadTracker.recordBlock(metrics, playbackSpeed)
+        listener.onPerformanceLoadUpdated(overloadTracker.smoothedLoadPercent)
         if (overloaded) {
             listener.onOverloadDetected(
                 consecutiveCount = overloadTracker.consecutiveOverloadCount,
@@ -737,6 +743,7 @@ internal class SeparationWorkerExecutor(
     private fun handleUnexpectedRuntimeFault(error: Throwable) {
         closeActiveEngine()
         overloadTracker.reset()
+        listener.onPerformanceLoadUpdated(null)
         val shouldNotify = lock.withLock {
             if (shutdownRequested) {
                 false

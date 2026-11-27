@@ -162,6 +162,15 @@
             app:widgetLayout="@layout/preference_switch"
             app:key="add_extra_controls" />
 
+        <SwitchPreferenceCompat
+            app:icon="@drawable/ic_stem_blend_outline_24dp"
+            app:title="@string/source_separation_controls_title"
+            app:summary="@string/source_separation_controls_summary"
+            app:defaultValue="true"
+            app:layout="@layout/list_item_view"
+            app:widgetLayout="@layout/preference_switch"
+            app:key="source_separation.quick_controls_visible" />
+
     </PreferenceCategory>
 
     <PreferenceCategory
