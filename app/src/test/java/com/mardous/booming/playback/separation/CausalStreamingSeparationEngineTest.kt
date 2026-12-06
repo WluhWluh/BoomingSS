@@ -3,7 +3,6 @@ package com.mardous.booming.playback.separation
 import com.mardous.booming.core.model.separation.BlockProcessMetrics
 import com.mardous.booming.core.model.separation.EngineFormatFailureReason
 import com.mardous.booming.core.model.separation.PcmEncoding
-import com.mardous.booming.core.model.separation.RuntimeBackendId
 import com.mardous.booming.core.model.separation.SeparationAudioFormat
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,12 +26,11 @@ class CausalStreamingSeparationEngineTest {
     /**
      * Deterministic in-memory fake [SourceSeparationInferenceSession] exercising multi-slot
      * isolation, frequency-selective resampled residual separation, per-slot NaN injection, and mid-block
-     * cancellation hooks without native LiteRT dependencies.
+     * cancellation hooks without native runtime dependencies.
      */
     private class FakeInferenceSession(
         var mode: FakeMode = FakeMode.HALF_VOCAL,
     ) : SourceSeparationInferenceSession {
-        override val backendId: RuntimeBackendId = RuntimeBackendId.PLAY_SERVICES_CPU
         override val actualCpuThreads: Int = 4
 
         var activePairCount: Int = 1

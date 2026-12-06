@@ -396,7 +396,7 @@ internal class InterleavedFrameQueue(
 
 /**
  * Pure-Kotlin end-to-end causal streaming source-separation engine supporting `1..24` channels and
- * `16..192 kHz` linear PCM with zero Android / Media3 / LiteRT dependencies.
+ * `16..192 kHz` linear PCM with zero Android, Media3, or native runtime dependencies.
  *
  * Threading contract:
  *  - All mutating methods ([reconfigure], [reset], [primeHistory], [process], [drainEos], [close])
@@ -486,7 +486,7 @@ class CausalStreamingSeparationEngine(
 
     /**
      * Validates [format] via [AudioFormatGate], resolves the `1..24ch` [ChannelPairPlan], resizes
-     * the DSP slot pool and session cache pool (without recreating the compiled model), and resets
+      * the DSP slot pool and session cache pool (without recreating the native session), and resets
      * all streaming states.
      *
      */
@@ -509,7 +509,7 @@ class CausalStreamingSeparationEngine(
         val sepCh = ch - bypassCount
         val direct44k = (format.sampleRateHz == MODEL_SAMPLE_RATE_HZ)
 
-        // Resize underlying multi-slot ping-pong caches without recreating CompiledModel, then clear.
+        // Resize underlying multi-slot ping-pong caches without recreating the native session, then clear.
         session.configurePairCount(pairCount)
         session.resetCaches()
 

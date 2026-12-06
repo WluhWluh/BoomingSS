@@ -12,10 +12,10 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flowOf
 
 /**
- * Minimal playback-layer integration contract resolved optionally via Koin `getOrNull()`.
+ * Playback-layer integration contract between `PlaybackService` / `BoomingMusicRenderersFactory`
+ * and the real-time source separation coordinator.
  */
 @OptIn(UnstableApi::class)
 interface SourceSeparationPlaybackHooks {
@@ -28,8 +28,8 @@ interface SourceSeparationPlaybackHooks {
     /** Transient one-shot user-facing events to be surfaced on the main thread. */
     val playbackEvents: SharedFlow<SeparationPlaybackEvent>
 
-    /** Creates the variant's custom [TrackSelector] (or `null` to keep Media3's default). */
-    fun createTrackSelector(context: Context): TrackSelector?
+    /** Creates the custom [TrackSelector] used to snoop encoded audio metadata and coordinate paused refills. */
+    fun createTrackSelector(context: Context): TrackSelector
 
     /** Wraps the underlying `DefaultAudioSink` with the separation decorator. */
     fun wrapAudioSink(delegate: AudioSink): AudioSink
@@ -56,11 +56,11 @@ interface SourceSeparationPlaybackHooks {
  */
 fun effectiveAudioOffloadFlow(
     userAudioOffload: Flow<Boolean>,
-    separationOffloadBlocked: Flow<Boolean>?,
+    separationOffloadBlocked: Flow<Boolean>,
 ): Flow<Boolean> {
     return combine(
         userAudioOffload,
-        separationOffloadBlocked ?: flowOf(false),
+        separationOffloadBlocked,
     ) { offloadEnabled, blocked ->
         offloadEnabled && !blocked
     }.distinctUntilChanged()

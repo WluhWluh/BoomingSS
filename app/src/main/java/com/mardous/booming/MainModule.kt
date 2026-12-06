@@ -65,7 +65,7 @@ import com.mardous.booming.playback.SleepTimer
 import com.mardous.booming.playback.equalizer.EqualizerManager
 import com.mardous.booming.playback.processor.BalanceAudioProcessor
 import com.mardous.booming.playback.processor.ReplayGainAudioProcessor
-import com.mardous.booming.playback.separation.sourceSeparationFlavorModule
+import com.mardous.booming.playback.separation.sourceSeparationModule
 import com.mardous.booming.ui.screen.backup.BackupViewModel
 import com.mardous.booming.ui.screen.equalizer.EqualizerViewModel
 import com.mardous.booming.ui.screen.info.InfoViewModel
@@ -383,4 +383,4 @@ private val viewModule = module {
     }
 }
 
-val appModules = listOf(networkModule, mainModule, roomModule, dataModule, viewModule, sourceSeparationFlavorModule)
+val appModules = listOf(networkModule, mainModule, roomModule, dataModule, viewModule, sourceSeparationModule)

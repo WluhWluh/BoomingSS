@@ -90,3 +90,8 @@
 
 # Prevent R8 from merging widget classes and mixing their IDs.
 -keepnames class com.mardous.booming.core.appwidgets.widget.**
+
+# Keep JNI bridge class and native entry points matching libbs_tfc_tdf_cpu.so exports.
+-keep class com.mardous.booming.playback.separation.BsTfcTdfNativeSessionJni {
+    native <methods>;
+}

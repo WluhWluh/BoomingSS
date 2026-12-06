@@ -6,18 +6,12 @@ import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Process-scoped UI controller contract for real-time vocal/accompaniment source separation.
- *
- * Build flavors without a separation runtime leave this interface unbound in Koin so upstream
- * UI entry points can degrade cleanly via nullable lookup.
  */
 interface SourceSeparationController {
-    /** Whether this build flavor ships real-time source separation support. */
-    val isFeatureAvailable: Boolean
-
-    /** Unified observable UI state combining playback, model, runtime, and preference state. */
+    /** Observable UI state combining playback, model, and preference state. */
     val uiState: StateFlow<SourceSeparationUiState>
 
-    /** Enables separation when ready, or manually disables it into the grace release window. */
+    /** Enables separation when the model is ready, or manually disables it into the grace window. */
     fun setEnabled(enabled: Boolean)
 
     /** Applies a live mix-slider drag preview without writing to persistent storage. */
@@ -35,11 +29,8 @@ interface SourceSeparationController {
     /** Synchronizes changes to the Now Playing quick-control visibility preference. */
     fun onQuickControlsVisibilityChanged(visible: Boolean)
 
-    /** Re-inspects local model storage and re-probes runtime availability off the main thread. */
-    fun refreshEnvironment()
-
-    /** Triggers interactive runtime preparation or module download when supported. */
-    fun prepareRuntime()
+    /** Re-inspects local model storage off the main thread. */
+    fun refreshModelState()
 
     /** Starts downloading the pinned official model artifact. */
     fun downloadOfficialModel()

@@ -2,7 +2,7 @@ package com.mardous.booming.core.model.separation
 
 /**
  * Pure-Kotlin linear PCM encoding descriptors mirroring Android/Media3 PCM formats
- * without coupling `src/main` DSP code to Android framework or Media3 classes.
+ * without coupling core DSP code to Android framework or Media3 classes.
  */
 enum class PcmEncoding(val bytesPerSample: Int) {
     PCM_8BIT(bytesPerSample = 1),

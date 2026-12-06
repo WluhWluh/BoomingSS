@@ -31,6 +31,26 @@ enum class ModelTransferSource {
     LOCAL_URI,
 }
 
+enum class ModelTransferFailureReason {
+    INVALID_URL,
+    HTTPS_REQUIRED,
+    HTTP_ERROR,
+    FILE_TOO_LARGE,
+    EMPTY_FILE,
+    HTML_ERROR_PAGE,
+    INCOMPLETE_DOWNLOAD,
+    CHECKSUM_MISMATCH,
+    UNABLE_TO_OPEN_FILE,
+    TRANSFER_FAILED,
+}
+
+class ModelTransferException(
+    val reason: ModelTransferFailureReason,
+    val httpStatusCode: Int? = null,
+    message: String,
+    cause: Throwable? = null,
+) : Exception(message, cause)
+
 sealed interface ModelTransferState {
     data object Idle : ModelTransferState
 
@@ -43,6 +63,10 @@ sealed interface ModelTransferState {
     ) : ModelTransferState
 
     data class LastTransferFailed(
-        val reason: String,
+        val source: ModelTransferSource,
+        val reason: ModelTransferFailureReason,
+        val httpStatusCode: Int? = null,
+        /** Technical detail for diagnostics and tests; never shown directly in UI. */
+        val detail: String? = null,
     ) : ModelTransferState
 }

@@ -1,0 +1,3 @@
+[submodule "native/bs-tfc-tdf-cpu-runtime"]
+	path = native/bs-tfc-tdf-cpu-runtime
+	url = https://github.com/WluhWluh/bs-tfc-tdf-cpu-runtime.git

@@ -799,8 +799,6 @@
     <string name="scrolling_text_summary">Scrolls song titles when too long to fit. May use slightly more battery.</string>
     <string name="extra_controls_title">Extra controls</string>
     <string name="extra_controls_summary">Add extra controls for mini player</string>
-    <string name="source_separation_controls_title">Source separation</string>
-    <string name="source_separation_controls_summary">Show vocal/accompaniment controls on cover lyrics.</string>
     <string name="adaptive_controls_title">Adaptive controls</string>
     <string name="adaptive_controls_summary">The controls on the mini player change to suit the current player style.</string>
     <string name="swipe_to_dismiss_title">Swipe down to dismiss</string>

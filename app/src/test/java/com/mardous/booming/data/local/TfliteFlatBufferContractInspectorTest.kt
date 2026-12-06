@@ -99,7 +99,7 @@ class TfliteFlatBufferContractInspectorTest {
         }
     }
 
-    /** Keeps malformed relative offsets outside the native LiteRT loading path. */
+    /** Keeps malformed relative offsets outside the native CPU loading path. */
     @Test
     fun `out of bounds root table has invalid format`() {
         val model = modelBytes()
@@ -109,6 +109,92 @@ class TfliteFlatBufferContractInspectorTest {
         model[3] = 0x7f.toByte()
 
         assertInvalidFormat(model)
+    }
+
+    @Test
+    fun `dynamic cache sizes 262144 and 16384 are compatible`() {
+        for (cacheShape in listOf(intArrayOf(1, 262_144), intArrayOf(1, 16_384), intArrayOf(1, 4, 4_096))) {
+            assertEquals(
+                TfliteModelCheckResult.Compatible,
+                inspect(
+                    modelBytes(
+                        inputShapes = listOf(
+                            CausalBand5ModelContract.INPUT_PACKED_SHAPE,
+                            CausalBand5ModelContract.INPUT_ENV_SHAPE,
+                            cacheShape,
+                        ),
+                        outputShapes = listOf(
+                            CausalBand5ModelContract.OUTPUT_VOCAL_SHAPE,
+                            cacheShape,
+                        ),
+                    ),
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun `mismatched input and output cache sizes do not match the contract`() {
+        assertContractMismatch(
+            modelBytes(
+                inputShapes = listOf(
+                    CausalBand5ModelContract.INPUT_PACKED_SHAPE,
+                    CausalBand5ModelContract.INPUT_ENV_SHAPE,
+                    intArrayOf(1, 262_144),
+                ),
+                outputShapes = listOf(
+                    CausalBand5ModelContract.OUTPUT_VOCAL_SHAPE,
+                    intArrayOf(1, 221_184),
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun `empty zero or negative cache dimensions do not match the contract`() {
+        for (badShape in listOf(intArrayOf(), intArrayOf(1, 0), intArrayOf(1, -1))) {
+            assertContractMismatch(
+                modelBytes(
+                    inputShapes = listOf(
+                        CausalBand5ModelContract.INPUT_PACKED_SHAPE,
+                        CausalBand5ModelContract.INPUT_ENV_SHAPE,
+                        badShape,
+                    ),
+                    outputShapes = listOf(
+                        CausalBand5ModelContract.OUTPUT_VOCAL_SHAPE,
+                        badShape,
+                    ),
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun `cache exceeding 16M floats or overflowing int32 does not match the contract`() {
+        for (oversizeShape in listOf(
+            intArrayOf(1, CausalBand5ModelContract.MAX_CACHE_FLOAT_COUNT + 1),
+            intArrayOf(65_536, 65_536),
+        )) {
+            assertContractMismatch(
+                modelBytes(
+                    inputShapes = listOf(
+                        CausalBand5ModelContract.INPUT_PACKED_SHAPE,
+                        CausalBand5ModelContract.INPUT_ENV_SHAPE,
+                        oversizeShape,
+                    ),
+                    outputShapes = listOf(
+                        CausalBand5ModelContract.OUTPUT_VOCAL_SHAPE,
+                        oversizeShape,
+                    ),
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun `non float32 cache tensor does not match the contract`() {
+        assertContractMismatch(modelBytes(tensorTypes = listOf(0, 0, 1, 0, 0)))
+        assertContractMismatch(modelBytes(tensorTypes = listOf(0, 0, 0, 0, 1)))
     }
 
     private fun inspect(bytes: ByteArray): TfliteModelCheckResult {

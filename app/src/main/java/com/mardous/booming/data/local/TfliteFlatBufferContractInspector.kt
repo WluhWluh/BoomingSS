@@ -20,18 +20,8 @@ sealed interface TfliteModelCheckResult {
     ) : TfliteModelCheckResult
 }
 
-/** Reads model I/O metadata before LiteRT enters its native model-loading path. */
+/** Reads model I/O metadata before the native CPU runtime enters its model-loading path. */
 object TfliteFlatBufferContractInspector {
-
-    private val expectedInputShapes = arrayOf(
-        CausalBand5ModelContract.INPUT_PACKED_SHAPE,
-        CausalBand5ModelContract.INPUT_ENV_SHAPE,
-        CausalBand5ModelContract.INPUT_CACHE_SHAPE,
-    )
-    private val expectedOutputShapes = arrayOf(
-        CausalBand5ModelContract.OUTPUT_VOCAL_SHAPE,
-        CausalBand5ModelContract.OUTPUT_CACHE_SHAPE,
-    )
 
     fun inspect(modelFile: File): TfliteModelCheckResult {
         if (!modelFile.exists()) return TfliteModelCheckResult.MissingFile
@@ -41,7 +31,7 @@ object TfliteFlatBufferContractInspector {
 
         return try {
             RandomAccessFile(modelFile, "r").use { file ->
-                FlatBufferReader(file).inspect(expectedInputShapes, expectedOutputShapes)
+                FlatBufferReader(file).inspect()
             }
         } catch (exception: InvalidTfliteFlatBuffer) {
             TfliteModelCheckResult.InvalidFormat(
@@ -61,10 +51,7 @@ object TfliteFlatBufferContractInspector {
     ) {
         private val fileLength = file.length()
 
-        fun inspect(
-            inputShapes: Array<IntArray>,
-            outputShapes: Array<IntArray>,
-        ): TfliteModelCheckResult {
+        fun inspect(): TfliteModelCheckResult {
             if (fileLength < 8L) invalid("File is shorter than a TFLite header")
             if (
                 byteAt(4) != 'T'.code ||
@@ -88,67 +75,135 @@ object TfliteFlatBufferContractInspector {
             val outputs = vector(subgraph, 2)
                 ?: return TfliteModelCheckResult.ContractMismatch("Subgraph has no outputs")
 
-            if (inputs.size != inputShapes.size) {
+            if (inputs.size != CausalBand5ModelContract.INPUT_COUNT) {
                 return TfliteModelCheckResult.ContractMismatch(
-                    "Expected ${inputShapes.size} inputs, found ${inputs.size}",
+                    "Expected ${CausalBand5ModelContract.INPUT_COUNT} inputs, found ${inputs.size}",
                 )
             }
-            if (outputs.size != outputShapes.size) {
+            if (outputs.size != CausalBand5ModelContract.OUTPUT_COUNT) {
                 return TfliteModelCheckResult.ContractMismatch(
-                    "Expected ${outputShapes.size} outputs, found ${outputs.size}",
+                    "Expected ${CausalBand5ModelContract.OUTPUT_COUNT} outputs, found ${outputs.size}",
                 )
             }
 
             val tensors = vector(subgraph, 0) ?: invalid("Subgraph has no tensor table")
-            checkIo("input", inputs, tensors, inputShapes)?.let { return it }
-            checkIo("output", outputs, tensors, outputShapes)?.let { return it }
+
+            checkFixedFloatTensor("input", inputs, 0, tensors, CausalBand5ModelContract.INPUT_PACKED_SHAPE)?.let {
+                return it
+            }
+            checkFixedFloatTensor("input", inputs, 1, tensors, CausalBand5ModelContract.INPUT_ENV_SHAPE)?.let {
+                return it
+            }
+            checkFixedFloatTensor("output", outputs, 0, tensors, CausalBand5ModelContract.OUTPUT_VOCAL_SHAPE)?.let {
+                return it
+            }
+
+            val inputCacheCount = inspectDynamicCacheTensor("input", inputs, 2, tensors)
+                .getOrElse { return it }
+            val outputCacheCount = inspectDynamicCacheTensor("output", outputs, 1, tensors)
+                .getOrElse { return it }
+
+            if (inputCacheCount != outputCacheCount) {
+                return TfliteModelCheckResult.ContractMismatch(
+                    "Cache tensor element count mismatch: input[2]=$inputCacheCount, output[1]=$outputCacheCount",
+                )
+            }
 
             return TfliteModelCheckResult.Compatible
         }
 
-        private fun checkIo(
+        private fun checkFixedFloatTensor(
             kind: String,
             indices: Vector,
+            index: Int,
             tensors: Vector,
-            expectedShapes: Array<IntArray>,
+            expectedShape: IntArray,
         ): TfliteModelCheckResult.ContractMismatch? {
-            expectedShapes.forEachIndexed { index, expectedShape ->
-                val tensorIndex = intAt(vectorElement(indices, index))
-                if (tensorIndex < 0 || tensorIndex >= tensors.size) {
-                    invalid("$kind[$index] references an invalid tensor")
-                }
+            val shape = readFloat32TensorShape(kind, indices, index, tensors)
+                .getOrElse { return it }
 
-                val tensor = tableAt(tensors, tensorIndex)
-                val typeField = tableField(tensor, 1, 1)
-                val tensorType = if (typeField == null) 0 else byteAt(typeField)
-                if (tensorType != 0) {
-                    return TfliteModelCheckResult.ContractMismatch(
-                        "$kind[$index] must use FLOAT32, found type $tensorType",
-                    )
-                }
-
-                val shape = vector(tensor, 0)
-                    ?: return TfliteModelCheckResult.ContractMismatch(
-                        "$kind[$index] has no shape",
-                    )
-                if (shape.size != expectedShape.size) {
-                    return TfliteModelCheckResult.ContractMismatch(
-                        "$kind[$index] expected shape ${expectedShape.contentToString()}, " +
-                            "found rank ${shape.size}",
-                    )
-                }
-
-                expectedShape.forEachIndexed { dimension, expectedSize ->
-                    val actualSize = intAt(vectorElement(shape, dimension))
-                    if (actualSize != expectedSize) {
-                        return TfliteModelCheckResult.ContractMismatch(
-                            "$kind[$index] dim[$dimension] expected $expectedSize, got $actualSize",
-                        )
-                    }
-                }
+            if (shape.size != expectedShape.size) {
+                return TfliteModelCheckResult.ContractMismatch(
+                    "$kind[$index] expected shape ${expectedShape.contentToString()}, " +
+                        "found rank ${shape.size}",
+                )
             }
 
+            expectedShape.forEachIndexed { dimension, expectedSize ->
+                val actualSize = intAt(vectorElement(shape, dimension))
+                if (actualSize != expectedSize) {
+                    return TfliteModelCheckResult.ContractMismatch(
+                        "$kind[$index] dim[$dimension] expected $expectedSize, got $actualSize",
+                    )
+                }
+            }
             return null
+        }
+
+        private fun inspectDynamicCacheTensor(
+            kind: String,
+            indices: Vector,
+            index: Int,
+            tensors: Vector,
+        ): CacheCountOutcome {
+            val shape = readFloat32TensorShape(kind, indices, index, tensors)
+                .getOrElse { return CacheCountOutcome.Mismatch(it) }
+            if (shape.size <= 0) {
+                return CacheCountOutcome.Mismatch(
+                    TfliteModelCheckResult.ContractMismatch("$kind[$index] cache tensor has empty shape"),
+                )
+            }
+
+            val maxElements = CausalBand5ModelContract.MAX_CACHE_FLOAT_COUNT.toLong()
+            var elementCount = 1L
+            for (dimension in 0 until shape.size) {
+                val dimSize = intAt(vectorElement(shape, dimension))
+                if (dimSize <= 0) {
+                    return CacheCountOutcome.Mismatch(
+                        TfliteModelCheckResult.ContractMismatch(
+                            "$kind[$index] dim[$dimension] must be positive, got $dimSize",
+                        ),
+                    )
+                }
+                if (elementCount > maxElements / dimSize.toLong()) {
+                    return CacheCountOutcome.Mismatch(
+                        TfliteModelCheckResult.ContractMismatch(
+                            "$kind[$index] cache size exceeds limit $maxElements floats",
+                        ),
+                    )
+                }
+                elementCount *= dimSize.toLong()
+            }
+            return CacheCountOutcome.Valid(elementCount)
+        }
+
+        private fun readFloat32TensorShape(
+            kind: String,
+            indices: Vector,
+            index: Int,
+            tensors: Vector,
+        ): ShapeOutcome {
+            val tensorIndex = intAt(vectorElement(indices, index))
+            if (tensorIndex < 0 || tensorIndex >= tensors.size) {
+                invalid("$kind[$index] references an invalid tensor")
+            }
+
+            val tensor = tableAt(tensors, tensorIndex)
+            val typeField = tableField(tensor, 1, 1)
+            val tensorType = if (typeField == null) 0 else byteAt(typeField)
+            if (tensorType != 0) {
+                return ShapeOutcome.Mismatch(
+                    TfliteModelCheckResult.ContractMismatch(
+                        "$kind[$index] must use FLOAT32, found type $tensorType",
+                    ),
+                )
+            }
+
+            val shape = vector(tensor, 0)
+                ?: return ShapeOutcome.Mismatch(
+                    TfliteModelCheckResult.ContractMismatch("$kind[$index] has no shape"),
+                )
+            return ShapeOutcome.Valid(shape)
         }
 
         private fun vector(table: Int, fieldIndex: Int): Vector? {
@@ -264,6 +319,30 @@ object TfliteFlatBufferContractInspector {
             val data: Int,
             val size: Int,
         )
+
+        private sealed interface ShapeOutcome {
+            data class Valid(val vector: Vector) : ShapeOutcome
+            data class Mismatch(val error: TfliteModelCheckResult.ContractMismatch) : ShapeOutcome
+        }
+
+        private inline fun ShapeOutcome.getOrElse(
+            onMismatch: (TfliteModelCheckResult.ContractMismatch) -> Nothing,
+        ): Vector = when (this) {
+            is ShapeOutcome.Valid -> vector
+            is ShapeOutcome.Mismatch -> onMismatch(error)
+        }
+
+        private sealed interface CacheCountOutcome {
+            data class Valid(val count: Long) : CacheCountOutcome
+            data class Mismatch(val error: TfliteModelCheckResult.ContractMismatch) : CacheCountOutcome
+        }
+
+        private inline fun CacheCountOutcome.getOrElse(
+            onMismatch: (TfliteModelCheckResult.ContractMismatch) -> Nothing,
+        ): Long = when (this) {
+            is CacheCountOutcome.Valid -> count
+            is CacheCountOutcome.Mismatch -> onMismatch(error)
+        }
     }
 }
 

@@ -103,7 +103,6 @@ import com.mardous.booming.util.USE_FOLDER_ART
 import com.mardous.booming.util.WHITELIST_ENABLED
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import org.koin.android.ext.android.getKoin
 import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.activityViewModel
 
@@ -114,22 +113,17 @@ class AppearancePreferencesFragment : PreferenceScreenFragment() {
 }
 
 class NowPlayingPreferencesFragment : PreferenceScreenFragment() {
+
+    private val separationController: SourceSeparationController by inject()
+
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         addPreferencesFromResource(R.xml.preferences_screen_now_playing)
-        val separationPreference = findPreference<SwitchPreferenceCompat>(
+        findPreference<SwitchPreferenceCompat>(
             SourceSeparationController.PREF_QUICK_CONTROLS_VISIBLE,
-        )
-        if (separationPreference != null) {
-            val separationController = getKoin().getOrNull<SourceSeparationController>()
-            if (separationController == null || !separationController.isFeatureAvailable) {
-                separationPreference.parent?.removePreference(separationPreference)
-            } else {
-                separationPreference.setOnPreferenceChangeListener { _, newValue ->
-                    val visible = (newValue as? Boolean) ?: true
-                    separationController.onQuickControlsVisibilityChanged(visible)
-                    true
-                }
-            }
+        )?.setOnPreferenceChangeListener { _, newValue ->
+            val visible = (newValue as? Boolean) ?: true
+            separationController.onQuickControlsVisibilityChanged(visible)
+            true
         }
     }
 }
