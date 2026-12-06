@@ -75,6 +75,7 @@ val currentVersion: Version = Version.Stable(
     versionMinor = 4,
     versionPatch = 2
 )
+val sourceSeparationVersionSuffix = "-ss.1"
 val currentVersionCode = currentVersion.code
 
 android {
@@ -86,9 +87,9 @@ android {
         minSdk = 26
         targetSdk = 36
 
-        applicationId = namespace
+        applicationId = "com.wluhwluh.booming.sourcesep"
         versionCode = 1420300
-        versionName = currentVersion.name
+        versionName = currentVersion.name + sourceSeparationVersionSuffix
         check(versionCode == currentVersionCode)
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -183,6 +184,15 @@ android {
     }
     androidResources {
         generateLocaleConfig = true
+        localeFilters += listOf(
+            "en",
+            "ar-rSA", "az", "be-rBY", "bqi", "ca-rES", "cs-rCZ", "da-rDK", "de-rDE",
+            "el-rGR", "es-rES", "es-rUS", "et", "fa", "fi-rFI", "fil", "fr-rFR",
+            "hi-rIN", "hr-rHR", "in-rID", "it-rIT", "iw-rIL", "ja-rJP", "kk-rKZ",
+            "ko-rKR", "nl-rNL", "no-rNO", "pl-rPL", "pt-rBR", "pt-rPT", "ro-rRO",
+            "ru-rRU", "sv-rSE", "szl", "ta", "th", "tr-rTR", "tt", "tw",
+            "uk-rUA", "vi-rVN", "zh-rCN", "zh-rTW"
+        )
     }
     splits {
         abi {
@@ -276,7 +286,7 @@ androidComponents {
         variant.outputs.forEach { output ->
             val filter = output.filters.joinToString("-") { it.identifier }
             val abi = filter.ifEmpty { "universal" }
-            output.outputFileName = "BoomingMusic-${output.versionName.get()}-${variant.flavorName}-$abi.apk"
+            output.outputFileName = "BoomingSS-${output.versionName.get()}-${variant.flavorName}-$abi.apk"
         }
     }
 }

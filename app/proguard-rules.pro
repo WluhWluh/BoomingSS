@@ -29,8 +29,6 @@
 -dontwarn javax.annotation.**
 -dontwarn org.commonmark.ext.gfm.strikethrough.**
 
--keep,allowobfuscation,allowshrinking class kotlin.coroutines.Continuation
-
 # With R8 full mode generic signatures are stripped for classes that are not
 # kept. Suspend functions are wrapped in continuations where the type argument
 # is used.
@@ -39,50 +37,32 @@
 -keep class * extends coil3.util.DecoderServiceLoaderTarget { *; }
 -keep class * extends coil3.util.FetcherServiceLoaderTarget { *; }
 
-# OkHttp
--keepattributes Signature
--keepattributes *Annotation*
--keep interface com.squareup.okhttp3.** { *; }
--dontwarn com.squareup.okhttp3.**
-
-# Ktor (workaround for AGP 8.8.0)
+# Ktor / OkHttp optional platform engines
 -dontwarn okhttp3.internal.platform.**
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 -dontwarn org.slf4j.impl.StaticLoggerBinder
 
-#-dontwarn
-#-ignorewarnings
-
-#Jaudiotagger
+# Jaudiotagger / bundled JCodec: keep only reflective constructors on live read-path boxes and chunks.
 -dontwarn org.jaudiotagger.**
 -dontwarn org.jcodec.**
--keep class org.jaudiotagger.** { *; }
--keep class org.jcodec.** { *; }
+-keepclassmembers class * extends org.jcodec.containers.mp4.boxes.Box {
+    <init>(org.jcodec.containers.mp4.boxes.Header);
+}
+-keepclassmembers class * implements org.jaudiotagger.audio.asf.io.ChunkReader {
+    <init>();
+}
 
--keepclassmembers enum * { *; }
--keepattributes *Annotation*, Signature, Exception
+# ViewExt.kt animates BottomSheetBehavior.peekHeight via ObjectAnimator.
+-keepclassmembers class com.google.android.material.bottomsheet.BottomSheetBehavior {
+    public int getPeekHeight();
+    public void setPeekHeight(int);
+}
+
 -keepnames class androidx.navigation.fragment.NavHostFragment
--keep class * extends androidx.fragment.app.Fragment{}
 -keepnames class * extends android.os.Parcelable
 -keepnames class * extends java.io.Serializable
--keep class com.google.android.material.bottomsheet.** { *; }
--keep class com.google.android.material.transition.** { *; }
-
--keep class com.mardous.booming.ui.component.base.** { *; }
--keep class com.mardous.booming.ui.screen.player.styles.** { *; }
-
--keep class com.mardous.booming.core.model.** { *; }
--keep class com.mardous.booming.data.local.room.LyricsEntity { *; }
--keep class com.mardous.booming.data.local.backup.** { *; }
--keep class com.mardous.booming.data.remote.deezer.model.** { *; }
--keep class com.mardous.booming.data.remote.lastfm.model.** { *; }
--keep class com.mardous.booming.data.remote.listenbrainz.model.** { *; }
--keep class com.mardous.booming.data.remote.lyrics.model.** { *; }
--keep class com.mardous.booming.data.local.search.** { *; }
--keep class com.mardous.booming.data.model.search.** { *; }
--keep class com.mardous.booming.data.model.replaygain.** { *; }
 
 # Hide an annoying compilation warning
 # http://stackoverflow.com/questions/3308010/what-is-the-ignoring-innerclasses-attribute-warning-output-during-compilation
