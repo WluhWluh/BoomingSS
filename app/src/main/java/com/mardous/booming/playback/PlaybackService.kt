@@ -112,7 +112,6 @@ import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import org.koin.android.ext.android.getKoin
 import org.koin.android.ext.android.inject
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -166,7 +165,7 @@ class PlaybackService :
     private val playerThread = HandlerThread("Booming-ExoPlayer", Process.THREAD_PRIORITY_AUDIO)
     private val balanceProcessor: BalanceAudioProcessor by inject()
     private val replayGainProcessor: ReplayGainAudioProcessor by inject()
-    private val separationHooks: SourceSeparationPlaybackHooks? by lazy { getKoin().getOrNull() }
+    private val separationHooks: SourceSeparationPlaybackHooks by inject()
 
     private lateinit var nm: NotificationManager
     private lateinit var persistentStorage: PersistentStorage
@@ -273,9 +272,7 @@ class PlaybackService :
                         .setUsage(C.USAGE_MEDIA)
                         .build(), handleAudioFocus
                 )
-                .apply {
-                    separationHooks?.createTrackSelector(this@PlaybackService)?.let(::setTrackSelector)
-                }
+                .setTrackSelector(separationHooks.createTrackSelector(this))
                 .setRenderersFactory(
                     BoomingMusicRenderersFactory(
                         this,
@@ -311,7 +308,7 @@ class PlaybackService :
         player.exoPlayer.applyShuffleOrder(ImprovedShuffleOrder(0, 0, Random.nextLong()))
         player.setSequentialTimelineEnabled(sequentialTimeline)
         player.addListener(this)
-        separationHooks?.attachPlayer(player)
+        separationHooks.attachPlayer(player)
 
         mediaSession = MediaLibrarySession.Builder(this, player, this)
             .setId(packageName)
@@ -396,7 +393,7 @@ class PlaybackService :
         mediaSession?.release()
         player.removeListener(this)
         player.release()
-        separationHooks?.release()
+        separationHooks.release()
         playerThread.quitSafely()
         equalizerManager.release()
         sleepTimer.release()
@@ -1155,7 +1152,7 @@ class PlaybackService :
         serviceScope.launch {
             effectiveAudioOffloadFlow(
                 userAudioOffload = equalizerManager.soundSettings.map { it.audioOffload },
-                separationOffloadBlocked = separationHooks?.isAudioOffloadBlocked,
+                separationOffloadBlocked = separationHooks.isAudioOffloadBlocked,
             ).collect { audioOffloadingEnabled ->
                 player.trackSelectionParameters = player.trackSelectionParameters
                     .buildUpon()
@@ -1197,23 +1194,21 @@ class PlaybackService :
                 }
             }
         }
-        separationHooks?.let { hooks ->
-            serviceScope.launch {
-                audioOutputObserver.bitPerfectState
-                    .map { it.isActive }
-                    .distinctUntilChanged()
-                    .collect { active -> hooks.onBitPerfectStateChanged(active) }
-            }
-            serviceScope.launch {
-                audioOutputObserver.audioDevice
-                    .drop(1)
-                    .distinctUntilChanged()
-                    .collect { hooks.onAudioRouteChanged() }
-            }
-            serviceScope.launch {
-                hooks.playbackEvents.collect { event ->
-                    hooks.formatEventMessage(this@PlaybackService, event)?.let(::showToast)
-                }
+        serviceScope.launch {
+            audioOutputObserver.bitPerfectState
+                .map { it.isActive }
+                .distinctUntilChanged()
+                .collect { active -> separationHooks.onBitPerfectStateChanged(active) }
+        }
+        serviceScope.launch {
+            audioOutputObserver.audioDevice
+                .drop(1)
+                .distinctUntilChanged()
+                .collect { separationHooks.onAudioRouteChanged() }
+        }
+        serviceScope.launch {
+            separationHooks.playbackEvents.collect { event ->
+                separationHooks.formatEventMessage(this@PlaybackService, event)?.let(::showToast)
             }
         }
     }

@@ -16,6 +16,7 @@
  */
 
 package com.mardous.booming.playback.renderer
+
 import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
@@ -31,7 +32,7 @@ class BoomingMusicRenderersFactory(
     context: Context,
     private val balanceProcessor: BalanceAudioProcessor,
     private val replayGainProcessor: ReplayGainAudioProcessor,
-    private val separationPlaybackHooks: SourceSeparationPlaybackHooks? = null
+    private val separationPlaybackHooks: SourceSeparationPlaybackHooks
 ) : DefaultRenderersFactory(context) {
 
     override fun buildAudioSink(
@@ -44,6 +45,6 @@ class BoomingMusicRenderersFactory(
             .setEnableFloatOutput(enableFloatOutput)
             .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
             .build()
-        return separationPlaybackHooks?.wrapAudioSink(baseSink) ?: baseSink
+        return separationPlaybackHooks.wrapAudioSink(baseSink)
     }
 }

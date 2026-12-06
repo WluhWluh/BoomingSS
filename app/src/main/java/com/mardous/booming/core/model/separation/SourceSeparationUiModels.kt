@@ -2,10 +2,9 @@ package com.mardous.booming.core.model.separation
 
 /**
  * Immutable UI-layer state snapshot aggregating playback separation status, persisted mix blend,
- * local model availability and transfer progress, and inference runtime readiness.
+ * and local model availability and transfer progress.
  */
 data class SourceSeparationUiState(
-    val isFeatureAvailable: Boolean = false,
     val quickControlsVisible: Boolean = true,
     val enabled: Boolean = false,
     val isPlaying: Boolean = false,
@@ -16,11 +15,6 @@ data class SourceSeparationUiState(
     val liveBlend: Float = SourceSeparationMixCurve.DEFAULT_BLEND,
     val localModelState: LocalModelState = LocalModelState.Missing,
     val transferState: ModelTransferState = ModelTransferState.Idle,
-    val runtimeState: SourceSeparationRuntimeState = SourceSeparationRuntimeState.Disabled,
-    val runtimeCapability: SourceSeparationCapability = SourceSeparationCapability(
-        isVariantSupported = false,
-        supportsDownloadableRuntime = false,
-    ),
     val bitPerfectBlocked: Boolean = false,
     val isHydrating: Boolean = true,
 ) {
@@ -28,13 +22,9 @@ data class SourceSeparationUiState(
     val isModelReady: Boolean
         get() = localModelState.isAvailableForSession
 
-    /** Whether an inference runtime backend is currently ready for session creation. */
-    val isRuntimeReady: Boolean
-        get() = runtimeState is SourceSeparationRuntimeState.Ready
-
-    /** Whether both the local model and inference runtime are ready to enable separation. */
+    /** Whether separation can currently be enabled. */
     val isReadyToEnable: Boolean
-        get() = isFeatureAvailable && isModelReady && isRuntimeReady
+        get() = isModelReady
 
     /**
      * Whether the installed local model SHA-256 differs from the pinned official release digest

@@ -79,6 +79,7 @@ val currentVersionCode = currentVersion.code
 
 android {
     compileSdk = 37
+    ndkVersion = "30.0.16248370"
     namespace = "com.mardous.booming"
 
     defaultConfig {
@@ -90,6 +91,23 @@ android {
         versionName = currentVersion.name
         check(versionCode == currentVersionCode)
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        externalNativeBuild {
+            cmake {
+                arguments(
+                    "-DANDROID_STL=c++_static",
+                    "-DBS_TFC_TDF_BUILD_CLI=OFF"
+                )
+                targets("bs_tfc_tdf_cpu")
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
 
     flavorDimensions += "version"
@@ -100,7 +118,6 @@ android {
             resValue("bool", "network_features_enabled_by_default", "true")
             resValue("bool", "enable_builtin_updater", "true")
             resValue("bool", "enable_lyrically_provider", "true")
-            resValue("bool", "enable_source_separation", "true")
         }
         create("fdroid") {
             dimension = "version"
@@ -108,7 +125,6 @@ android {
             resValue("bool", "network_features_enabled_by_default", "false")
             resValue("bool", "enable_builtin_updater", "false")
             resValue("bool", "enable_lyrically_provider", "true")
-            resValue("bool", "enable_source_separation", "false")
         }
         create("playstore") {
             dimension = "version"
@@ -116,22 +132,15 @@ android {
             resValue("bool", "network_features_enabled_by_default", "true")
             resValue("bool", "enable_builtin_updater", "false")
             resValue("bool", "enable_lyrically_provider", "false")
-            resValue("bool", "enable_source_separation", "true")
         }
     }
 
     sourceSets {
         named("github") {
             kotlin.directories.add("src/shared/java")
-            kotlin.directories.add("src/litert/java")
-            res.directories.add("src/litert/res")
         }
         named("fdroid") {
             kotlin.directories.add("src/shared/java")
-        }
-        named("playstore") {
-            kotlin.directories.add("src/litert/java")
-            res.directories.add("src/litert/res")
         }
     }
 
@@ -343,9 +352,6 @@ dependencies {
     implementation(libs.versioncompare)
     implementation(libs.commons.text)
     implementation(libs.juniversalchardet)
-
-    "playstoreImplementation"(libs.play.services.litert)
-    "githubImplementation"(libs.play.services.litert)
 
     testImplementation(libs.junit)
 
