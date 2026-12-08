@@ -1,77 +1,84 @@
 package com.mardous.booming.playback.separation
 
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.SharedPreferences
-import android.net.Uri
-import com.mardous.booming.core.model.separation.CausalBand5ModelContract
-import com.mardous.booming.core.model.separation.LocalModelState
-import com.mardous.booming.core.model.separation.ModelTransferState
-import com.mardous.booming.core.model.separation.PinnedReleaseModelSpec
-import com.mardous.booming.core.model.separation.SourceSeparationMixCurve
-import com.mardous.booming.data.preferences.SourceSeparationPreferencesStore
-import com.mardous.booming.data.repository.SourceSeparationModelRepository
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
+import io.github.wluhwluh.separation.core.model.SourceSeparationMixCurve
+import io.github.wluhwluh.separation.core.repository.SourceSeparationModelRepository
+import io.github.wluhwluh.separation.core.runtime.NativeCpuRuntimeProvider
+import io.github.wluhwluh.separation.core.runtime.SourceSeparationRuntimeProvider
+import io.github.wluhwluh.separation.media3.Media3SourceSeparation
+import io.github.wluhwluh.separation.media3.playback.PlaybackSeparationCoordinator
+import io.github.wluhwluh.separation.media3.playback.SourceSeparationPlaybackHooks
+import io.github.wluhwluh.separation.media3.preferences.SourceSeparationPreferencesStore
+import java.io.File
+import java.lang.reflect.Proxy
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.koinApplication
 import org.koin.dsl.module
-import java.lang.reflect.Proxy
 
 class SourceSeparationModuleTest {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
-    private class StubModelRepository : SourceSeparationModelRepository {
-        override val pinnedSpec: PinnedReleaseModelSpec = CausalBand5ModelContract.OFFICIAL_MODEL_SPEC
-        override val transferState: StateFlow<ModelTransferState> = MutableStateFlow(ModelTransferState.Idle)
-        override suspend fun inspectLocalModel(): LocalModelState = LocalModelState.Missing
-        override suspend fun downloadOfficialModel() = Result.failure<LocalModelState.Present>(UnsupportedOperationException())
-        override suspend fun downloadModelFromUrl(url: String) = Result.failure<LocalModelState.Present>(UnsupportedOperationException())
-        override suspend fun importLocalModel(uri: Uri) = Result.failure<LocalModelState.Present>(UnsupportedOperationException())
-        override fun cancelTransfer() = Unit
-        override suspend fun deleteLocalModel() = Unit
-    }
-
-    private class StubPreferencesStore : SourceSeparationPreferencesStore {
+    private class FakePreferencesStore : SourceSeparationPreferencesStore {
         override suspend fun readSavedBlend(): Float = SourceSeparationMixCurve.DEFAULT_BLEND
         override suspend fun writeSavedBlend(blend: Float) = Unit
     }
 
     @Test
-    fun `sourceSeparationModule wires bundled runtime coordinator hooks and controller`() {
-        val fakePrefs = Proxy.newProxyInstance(
+    fun `sourceSeparationModule wires separation facade hooks and controller`() {
+        val testContext: Context = object : ContextWrapper(null) {
+            override fun getApplicationContext(): Context = this
+            override fun getFilesDir(): File = tempFolder.root
+            override fun getNoBackupFilesDir(): File = tempFolder.root
+            override fun getCacheDir(): File = tempFolder.root
+            override fun getSystemService(name: String): Any? = null
+            override fun getPackageName(): String = "com.mardous.booming.test"
+        }
+
+        val proxyPrefs = Proxy.newProxyInstance(
             SharedPreferences::class.java.classLoader,
             arrayOf(SharedPreferences::class.java),
         ) { _, method, args ->
             when (method.name) {
-                "getBoolean" -> args?.getOrNull(1) ?: true
+                "getBoolean" -> (args?.getOrNull(1) as? Boolean) ?: true
                 else -> null
             }
         } as SharedPreferences
 
-        val testOverrides = module {
-            single<SourceSeparationModelRepository> { StubModelRepository() }
-            single<SourceSeparationPreferencesStore> { StubPreferencesStore() }
-            single<SharedPreferences> { fakePrefs }
-        }
-
         val app = koinApplication {
-            allowOverride(true)
-            modules(sourceSeparationModule, testOverrides)
+            androidContext(testContext)
+            modules(
+                sourceSeparationModule,
+                module {
+                    single<SourceSeparationPreferencesStore> { FakePreferencesStore() }
+                    single { proxyPrefs }
+                },
+            )
         }
-        var controller: RealSourceSeparationController? = null
         try {
+            val facade = app.koin.get<Media3SourceSeparation>()
             val runtimeProvider = app.koin.get<SourceSeparationRuntimeProvider>()
+            val repository = app.koin.get<SourceSeparationModelRepository>()
             val hooks = app.koin.get<SourceSeparationPlaybackHooks>()
             val coordinator = app.koin.get<PlaybackSeparationCoordinator>()
             val resolvedController = app.koin.get<SourceSeparationController>()
-            controller = resolvedController as? RealSourceSeparationController
 
-            assertTrue(runtimeProvider is BundledCpuRuntimeProvider)
+            assertTrue(runtimeProvider is NativeCpuRuntimeProvider)
+            assertEquals(BoomingModelSpec.OFFICIAL_MODEL_SPEC, repository.pinnedSpec)
             assertSame(coordinator, hooks)
-            assertTrue(resolvedController is RealSourceSeparationController)
-            hooks.release()
+            assertSame(facade.playbackHooks, hooks)
+            assertTrue(resolvedController is BoomingSourceSeparationController)
+            (resolvedController as BoomingSourceSeparationController).close()
+            facade.close()
         } finally {
-            controller?.close()
             app.close()
         }
     }

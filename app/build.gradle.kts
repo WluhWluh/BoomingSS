@@ -79,7 +79,6 @@ val currentVersionCode = currentVersion.code
 
 android {
     compileSdk = 37
-    ndkVersion = "30.0.16248370"
     namespace = "com.mardous.booming"
 
     defaultConfig {
@@ -91,23 +90,6 @@ android {
         versionName = currentVersion.name
         check(versionCode == currentVersionCode)
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-        externalNativeBuild {
-            cmake {
-                arguments(
-                    "-DANDROID_STL=c++_static",
-                    "-DBS_TFC_TDF_BUILD_CLI=OFF"
-                )
-                targets("bs_tfc_tdf_cpu")
-            }
-        }
-    }
-
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
-        }
     }
 
     flavorDimensions += "version"
@@ -312,6 +294,8 @@ dependencies {
     implementation(libs.bundles.kotlinx)
     implementation(libs.bundles.lifecycle)
     implementation(libs.bundles.media3)
+    implementation(libs.separation.core)
+    implementation(libs.separation.media3)
     implementation(libs.bundles.navigation)
     implementation(libs.bundles.glance)
     implementation(libs.bundles.koin)

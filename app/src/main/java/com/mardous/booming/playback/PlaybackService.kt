@@ -82,8 +82,9 @@ import com.mardous.booming.playback.processor.BalanceAudioProcessor
 import com.mardous.booming.playback.processor.ReplayGainAudioProcessor
 import com.mardous.booming.playback.renderer.AlacWorkaroundCodecSelector
 import com.mardous.booming.playback.renderer.BoomingMusicRenderersFactory
-import com.mardous.booming.playback.separation.SourceSeparationPlaybackHooks
-import com.mardous.booming.playback.separation.effectiveAudioOffloadFlow
+import com.mardous.booming.playback.separation.SeparationPlaybackEventFormatter
+import io.github.wluhwluh.separation.media3.playback.SourceSeparationPlaybackHooks
+import io.github.wluhwluh.separation.media3.playback.effectiveAudioOffloadFlow
 import com.mardous.booming.util.CLEAR_QUEUE_ON_COMPLETION
 import com.mardous.booming.util.ENABLE_HISTORY
 import com.mardous.booming.util.IGNORE_AUDIO_FOCUS
@@ -278,7 +279,7 @@ class PlaybackService :
                         this,
                         balanceProcessor,
                         replayGainProcessor,
-                        separationHooks
+                        separationHooks::wrapAudioSink
                     )
                         .setEnableAudioFloatOutput(equalizerManager.soundSettings.value.audioFloatOutput)
                         .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
@@ -1208,7 +1209,7 @@ class PlaybackService :
         }
         serviceScope.launch {
             separationHooks.playbackEvents.collect { event ->
-                separationHooks.formatEventMessage(this@PlaybackService, event)?.let(::showToast)
+                showToast(SeparationPlaybackEventFormatter.format(this@PlaybackService, event))
             }
         }
     }

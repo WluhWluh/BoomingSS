@@ -25,14 +25,13 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import com.mardous.booming.playback.processor.BalanceAudioProcessor
 import com.mardous.booming.playback.processor.ReplayGainAudioProcessor
-import com.mardous.booming.playback.separation.SourceSeparationPlaybackHooks
 
 @OptIn(UnstableApi::class)
 class BoomingMusicRenderersFactory(
     context: Context,
     private val balanceProcessor: BalanceAudioProcessor,
     private val replayGainProcessor: ReplayGainAudioProcessor,
-    private val separationPlaybackHooks: SourceSeparationPlaybackHooks
+    private val audioSinkWrapper: (AudioSink) -> AudioSink = { it },
 ) : DefaultRenderersFactory(context) {
 
     override fun buildAudioSink(
@@ -45,6 +44,6 @@ class BoomingMusicRenderersFactory(
             .setEnableFloatOutput(enableFloatOutput)
             .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
             .build()
-        return separationPlaybackHooks.wrapAudioSink(baseSink)
+        return audioSinkWrapper(baseSink)
     }
 }

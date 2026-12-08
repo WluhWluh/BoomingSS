@@ -1,44 +1,35 @@
 package com.mardous.booming.core.model.separation
 
+import io.github.wluhwluh.separation.core.model.LocalModelState
+import io.github.wluhwluh.separation.core.model.ModelTransferState
+import io.github.wluhwluh.separation.media3.model.SeparationSessionPhase
+import io.github.wluhwluh.separation.media3.model.SeparationUnsupportedReason
+import io.github.wluhwluh.separation.media3.model.SourceSeparationState
+
 /**
- * Immutable UI-layer state snapshot aggregating playback separation status, persisted mix blend,
- * and local model availability and transfer progress.
+ * Booming Music UI state combining [SourceSeparationState] from `:separation-media3`
+ * with the app's Now Playing quick-controls visibility preference.
  */
 data class SourceSeparationUiState(
     val quickControlsVisible: Boolean = true,
-    val enabled: Boolean = false,
-    val isPlaying: Boolean = false,
-    val sessionPhase: SeparationSessionPhase = SeparationSessionPhase.IDLE,
-    val unsupportedReason: SeparationUnsupportedReason? = null,
-    val performanceLoadPercent: Int? = null,
-    val savedBlend: Float = SourceSeparationMixCurve.DEFAULT_BLEND,
-    val liveBlend: Float = SourceSeparationMixCurve.DEFAULT_BLEND,
-    val localModelState: LocalModelState = LocalModelState.Missing,
-    val transferState: ModelTransferState = ModelTransferState.Idle,
-    val bitPerfectBlocked: Boolean = false,
-    val isHydrating: Boolean = true,
+    val state: SourceSeparationState = SourceSeparationState(),
+    val isQuickControlsHydrating: Boolean = false,
 ) {
-    /** Whether a local model artifact exists on disk and can be passed to session creation. */
-    val isModelReady: Boolean
-        get() = localModelState.isAvailableForSession
+    val enabled: Boolean get() = state.enabled
+    val isPlaying: Boolean get() = state.isPlaying
+    val sessionPhase: SeparationSessionPhase get() = state.sessionPhase
+    val unsupportedReason: SeparationUnsupportedReason? get() = state.unsupportedReason
+    val performanceLoadPercent: Int? get() = state.performanceLoadPercent
+    val savedBlend: Float get() = state.savedBlend
+    val liveBlend: Float get() = state.liveBlend
+    val localModelState: LocalModelState get() = state.localModelState
+    val transferState: ModelTransferState get() = state.transferState
+    val bitPerfectBlocked: Boolean get() = state.bitPerfectBlocked
+    val isHydrating: Boolean get() = state.isHydrating || isQuickControlsHydrating
 
-    /** Whether separation can currently be enabled. */
-    val isReadyToEnable: Boolean
-        get() = isModelReady
-
-    /**
-     * Whether the installed local model SHA-256 differs from the pinned official release digest
-     * (informational only; never blocks using a custom compatible model).
-     */
-    val hasCustomModelHashMismatch: Boolean
-        get() = (localModelState as? LocalModelState.Present)?.hashMatchStatus ==
-            HashMatchStatus.MISMATCH_WITH_PINNED
-
-    /** Whether a model download or local file import is currently in progress. */
-    val isTransferringModel: Boolean
-        get() = transferState is ModelTransferState.Transferring
-
-    /** Whether separation is enabled while the current track is bypassed as unsupported. */
-    val isUnsupportedTrack: Boolean
-        get() = enabled && sessionPhase == SeparationSessionPhase.BYPASS_UNSUPPORTED
+    val isModelReady: Boolean get() = state.isModelReady
+    val isReadyToEnable: Boolean get() = state.isReadyToEnable
+    val hasCustomModelHashMismatch: Boolean get() = state.hasCustomModelHashMismatch
+    val isTransferringModel: Boolean get() = state.isTransferringModel
+    val isUnsupportedTrack: Boolean get() = state.isUnsupportedTrack
 }

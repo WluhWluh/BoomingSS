@@ -54,6 +54,7 @@ commons-text = "1.15.0"
 junit = "4.13.2"
 androidxTestRunner = "1.5.2"
 androidxTestExtJunit = "1.1.5"
+separation = "0.1.0"
 
 [libraries]
 material-components = { module = "com.google.android.material:material", version.ref = "material" }
@@ -152,6 +153,9 @@ juniversalchardet = { module = "com.github.albfernandez:juniversalchardet", vers
 junit = { module = "junit:junit", version.ref = "junit" }
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidxTestRunner" }
 androidx-test-ext-junit = { module = "androidx.test.ext:junit", version.ref = "androidxTestExtJunit" }
+
+separation-core = { module = "io.github.wluhwluh:separation-core", version.ref = "separation" }
+separation-media3 = { module = "io.github.wluhwluh:separation-media3", version.ref = "separation" }
 
 [bundles]
 kotlinx = ["kotlinx-datetime", "kotlinx-coroutines-android", "kotlinx-coroutines-guava"]

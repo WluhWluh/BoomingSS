@@ -79,16 +79,16 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mardous.booming.R
-import com.mardous.booming.core.model.separation.CausalBand5ModelContract
-import com.mardous.booming.core.model.separation.LocalModelState
-import com.mardous.booming.core.model.separation.ModelTransferFailureReason
-import com.mardous.booming.core.model.separation.ModelTransferSource
-import com.mardous.booming.core.model.separation.ModelTransferState
-import com.mardous.booming.core.model.separation.SeparationSessionPhase
-import com.mardous.booming.core.model.separation.SeparationUnsupportedReason
-import com.mardous.booming.core.model.separation.SourceSeparationMixCurve
 import com.mardous.booming.core.model.separation.SourceSeparationUiState
+import com.mardous.booming.playback.separation.BoomingModelSpec
 import com.mardous.booming.playback.separation.SourceSeparationController
+import io.github.wluhwluh.separation.core.model.LocalModelState
+import io.github.wluhwluh.separation.core.model.ModelTransferFailureReason
+import io.github.wluhwluh.separation.core.model.ModelTransferSource
+import io.github.wluhwluh.separation.core.model.ModelTransferState
+import io.github.wluhwluh.separation.core.model.SourceSeparationMixCurve
+import io.github.wluhwluh.separation.media3.model.SeparationSessionPhase
+import io.github.wluhwluh.separation.media3.model.SeparationUnsupportedReason
 import com.mardous.booming.ui.component.compose.BottomSheetDialogSurface
 import com.mardous.booming.ui.theme.SliderTokens
 import kotlin.math.roundToInt
@@ -608,7 +608,7 @@ private fun ModelSectionContent(
                     val isOfficialUrl = lastUrlMode == ModelSourceMode.OFFICIAL_URL
                     OutlinedTextField(
                         value = if (isOfficialUrl) {
-                            CausalBand5ModelContract.OFFICIAL_MODEL_SPEC.primaryUrl
+                            BoomingModelSpec.OFFICIAL_MODEL_SPEC.primaryUrl
                         } else {
                             customUrlInput
                         },
@@ -798,6 +798,7 @@ private fun transferFailureMessage(failure: ModelTransferState.LastTransferFaile
         ModelTransferFailureReason.UNABLE_TO_OPEN_FILE ->
             stringResource(R.string.separation_model_error_open_file)
 
+        ModelTransferFailureReason.OFFICIAL_SPEC_UNCONFIGURED,
         ModelTransferFailureReason.TRANSFER_FAILED ->
             if (failure.source == ModelTransferSource.LOCAL_URI) {
                 stringResource(R.string.separation_model_error_import_failed)

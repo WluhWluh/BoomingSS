@@ -69,9 +69,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mardous.booming.R
-import com.mardous.booming.core.model.separation.SourceSeparationMixCurve
 import com.mardous.booming.core.model.separation.SourceSeparationUiState
 import com.mardous.booming.playback.separation.SourceSeparationController
+import io.github.wluhwluh.separation.core.model.SourceSeparationMixCurve
 import kotlinx.coroutines.flow.first
 
 internal enum class CoverLyricsQuickBlendTapZone {
